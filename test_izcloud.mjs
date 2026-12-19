@@ -357,6 +357,36 @@ async function verColetas() {
   console.log('banco (tabela afd). O arquivo bruto pode ter falhado em data/afd.');
 }
 
+async function verFuncionarios() {
+  const [p, v, r, e] = await Promise.all([
+    api('/api/pessoas'), api('/api/pessoas/vinculos'),
+    api('/api/reps'), api('/api/empregadores'),
+  ]);
+  const empNome = {};
+  for (const x of e) empNome[x.id_Empregador] = x.RazaoSocial || x.CNPJ_CPF || ('Empregador ' + x.id_Empregador);
+  const repNome = {};
+  for (const x of r) repNome[x.id_Equipamento] = x.Nome || String(x.id_Equipamento);
+  const porPessoa = {};
+  for (const x of v) (porPessoa[x.id_Pessoa] ||= []).push(x.id_Equipamento);
+
+  console.log('\nREPs cadastrados:');
+  imprimirTabela(r, [
+    { titulo: 'id_Equipamento', valor: (x) => x.id_Equipamento, max: 18 },
+    { titulo: 'Serial', valor: (x) => x.Serial, max: 20 },
+    { titulo: 'Nome', valor: (x) => x.Nome, max: 24 },
+    { titulo: 'Empregador', valor: (x) => empNome[x.id_Empregador] || '(sem)', max: 28 },
+    { titulo: 'Modo', valor: (x) => x.ModoConexao },
+  ]);
+  console.log('\nFuncionarios e vinculos:');
+  imprimirTabela(p, [
+    { titulo: 'ID', valor: (x) => x.id_pessoa },
+    { titulo: 'Nome', valor: (x) => x.Nome, max: 28 },
+    { titulo: 'Doc', valor: (x) => x.CPF || x.PIS || '-' },
+    { titulo: 'Empregador', valor: (x) => empNome[x.id_Empregador] || x.Empregador || '(sem)', max: 28 },
+    { titulo: 'REPs', valor: (x) => (porPessoa[x.id_pessoa] || []).map((id) => repNome[id] || id).join(', ') || 'nenhum', max: 42 },
+  ]);
+}
+
 async function status() {
   const h = await fetch(BASE + '/api/health').then((r) => r.json()).catch((e) => ({ erro: e.message }));
   console.log('\n/api/health:', JSON.stringify(h));
@@ -408,6 +438,7 @@ while (true) {
   console.log('9) Listar/baixar arquivos AFD salvos');
   console.log('10) Cadastrar REP iDClass (REP-C)');
   console.log('11) Ver estado das coletas (NSR, batidas, erro)');
+  console.log('12) Ver funcionarios, empregadores e vinculos com REPs');
   console.log('0) Sair');
   const op = await perguntar('Opcao: ', '0');
   try {
@@ -422,6 +453,7 @@ while (true) {
     else if (op === '9') await listarArquivosIdclass();
     else if (op === '10') await cadastrarRep();
     else if (op === '11') await verColetas();
+    else if (op === '12') await verFuncionarios();
     else if (op === '0') break;
     else console.log('Opcao invalida.');
   } catch (e) {

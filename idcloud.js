@@ -483,9 +483,14 @@ export class IdCloudClient {
 
     const [reps] = await this.pool.query(
       `SELECT e.id_Equipamento, e.Nome, e.IpAddress, e.Porta, e.REPType, e.ModoConexao,
-              e.qtdePessoas, e.qtdeDigitais, s.last_sync, s.last_nsr, s.ativo AS sync_ativo
+              e.qtdePessoas, e.qtdeDigitais,
+              COALESCE(s.last_sync, rc.ultima_coleta) AS last_sync,
+              COALESCE(s.last_nsr, rc.ultimo_nsr) AS last_nsr,
+              s.ativo AS sync_ativo,
+              rc.ultima_coleta, rc.ultimo_nsr, rc.batidas, rc.ultimo_erro
          FROM equipamentos e
          LEFT JOIN sync_status s ON s.id_Equipamento = e.id_Equipamento
+         LEFT JOIN rep_coletas rc ON rc.id_reps = e.id_Equipamento
         ORDER BY e.id_Equipamento`
     );
 
