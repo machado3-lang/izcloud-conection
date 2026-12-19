@@ -804,7 +804,9 @@ app.get('/api/reps/:id/funcionarios', async (req, res) => {
 
 app.put('/api/reps/:id/funcionarios', async (req, res) => {
   try {
-    await new IdCloudClient(req.db).definirVinculos(Number(req.params.id), req.body.ids);
+    await new IdCloudClient(req.db).definirVinculos(
+      Number(req.params.id), req.body.ids, { marcarEnviados: req.body.marcarEnviados === true }
+    );
     res.json({ ok: true });
   } catch (e) { res.status(502).json({ error: e.message }); }
 });

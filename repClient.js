@@ -78,12 +78,9 @@ export async function probe(ip, porta, usuario, senha) {
 // Envia usuarios para a memoria do REP. 1510 -> PIS; 671 -> CPF.
 // Cada usuario pode trazer templates biometricos: u.templates = [{template, finger, type}]
 // e/ou faces: u.facial = [{faceTemplate}]. Enviados junto no add_users (quando o firmware aceita).
-export async function enviarUsuarios(ip, porta, usuarios, portaria, usuario = 'admin', senha = 'admin') {
-  const sess = await login(ip, porta, usuario, senha);
-  const sessEnc = encodeURIComponent(sess);
-  const qs = portaria === '671' ? `?session=${sessEnc}&mode=671` : `?session=${sessEnc}`;
+export function montarPayloadUsuarios(usuarios, portaria) {
   const idField = portaria === '1510' ? 'pis' : 'cpf';
-  const payload = usuarios
+  return (usuarios || [])
     .map((u) => {
       // O cadastro manual na UI manda `matricula`/`senha`; o import do REP usa
       // `registration`/`password`. Normalizar aqui evita mandar 0/1234 no lugar
@@ -92,10 +89,10 @@ export async function enviarUsuarios(ip, porta, usuarios, portaria, usuario = 'a
       const codigo = u.code ?? u.codigo ?? matricula;
       const documento = u[idField] ?? matricula;
       const obj = {
-        [idField]: parseInt(String(documento).replace(/\D/g, '') || '0'),
+        [idField]: parseInt(String(documento).replace(/\D/g, '') || '0', 10),
         name: u.name || u.nome || '',
-        registration: parseInt(String(matricula).replace(/\D/g, '') || '0'),
-        code: parseInt(String(codigo).replace(/\D/g, '') || '0'),
+        registration: parseInt(String(matricula).replace(/\D/g, '') || '0', 10),
+        code: parseInt(String(codigo).replace(/\D/g, '') || '0', 10),
         password: String(u.password || u.senha || '1234'),
       };
       if (Array.isArray(u.templates) && u.templates.length) obj.templates = u.templates;
@@ -103,6 +100,13 @@ export async function enviarUsuarios(ip, porta, usuarios, portaria, usuario = 'a
       return obj;
     })
     .filter((u) => u[idField] > 0);
+}
+
+export async function enviarUsuarios(ip, porta, usuarios, portaria, usuario = 'admin', senha = 'admin') {
+  const sess = await login(ip, porta, usuario, senha);
+  const sessEnc = encodeURIComponent(sess);
+  const qs = portaria === '671' ? `?session=${sessEnc}&mode=671` : `?session=${sessEnc}`;
+  const payload = montarPayloadUsuarios(usuarios, portaria);
   if (payload.length === 0) throw new Error('Nenhum usuario com PIS/CPF valido');
   const r = await proxyREP(ip, porta, `add_users${qs}`, { users: payload });
   return r;

@@ -154,12 +154,23 @@ export class IdCloudClient {
   // pessoa, nao precisa reenviar). O padrao NULL deixa pendente para o proximo
   // "Enviar vinculados".
   async vincularEquipamento(idPessoa, idEquipamento, { enviado = false } = {}) {
-    await this.pool.query(
-      `INSERT INTO equip_pessoa (id_Pessoa, id_Equipamento, UltimoEnvio)
-       VALUES (?, ?, ?)
-       ON DUPLICATE KEY UPDATE id_Pessoa = id_Pessoa`,
-      [idPessoa, idEquipamento, enviado ? new Date() : null]
-    );
+    if (enviado) {
+      // Importado do REP / sincronizado: o aparelho ja tem; NOW() no banco
+      // garante UltimoEnvio >= DataAtualizacao (nao vira pendente de envio).
+      await this.pool.query(
+        `INSERT INTO equip_pessoa (id_Pessoa, id_Equipamento, UltimoEnvio)
+         VALUES (?, ?, NOW())
+         ON DUPLICATE KEY UPDATE UltimoEnvio = NOW()`,
+        [idPessoa, idEquipamento]
+      );
+    } else {
+      await this.pool.query(
+        `INSERT INTO equip_pessoa (id_Pessoa, id_Equipamento, UltimoEnvio)
+         VALUES (?, ?, NULL)
+         ON DUPLICATE KEY UPDATE id_Pessoa = id_Pessoa`,
+        [idPessoa, idEquipamento]
+      );
+    }
   }
 
   // Inativa (exclusao definitiva) mantendo DataAtualizacao
@@ -204,7 +215,7 @@ export class IdCloudClient {
   // Define o SUBSET de funcionarios de um REP (substitui o conjunto atual).
   // Preserva UltimoEnvio dos vinculos que continuam: so os novos ficam NULL
   // (pendentes de envio). Sem isso, salvar a tela reenviaria todo mundo.
-  async definirVinculos(idEquipamento, ids) {
+  async definirVinculos(idEquipamento, ids, { marcarEnviados = false } = {}) {
     const lista = (ids || []).map(Number).filter(Boolean);
     // Um REP pertence a um empregador; so podemos vincular funcionarios desse
     // empregador (ou ainda sem empregador). Sem isso, a tela deixaria misturar
@@ -244,8 +255,8 @@ export class IdCloudClient {
     for (const id of lista) {
       await this.pool.query(
         `INSERT IGNORE INTO equip_pessoa (id_Pessoa, id_Equipamento, UltimoEnvio)
-         VALUES (?, ?, NULL)`,
-        [id, idEquipamento]
+         VALUES (?, ?, ?)`,
+        [id, idEquipamento, marcarEnviados ? new Date() : null]
       );
     }
   }

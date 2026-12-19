@@ -20,8 +20,9 @@ import tls from 'tls';
 import { parseAFD, detectarTipo } from './afd.js';
 import { salvarArquivoAfd } from './afdStore.js';
 import { IdCloudClient } from './idcloud.js';
+import { montarPayloadUsuarios, mapearUsuario } from './repClient.js';
 import { getTenantPool, registrarConexaoRep, registrarColetaRep, estadoColetaRep, buscarRepPorSerial } from './core.js';
-import { importarDoRep } from './importarRep.js';
+import { importarDoRep, documentoValido } from './importarRep.js';
 
 const log = (...a) => console.log('[idcloud]', ...a);
 
@@ -35,7 +36,7 @@ export const COMANDOS = new Set([
   'get_system_network', 'set_system_network', 'get_system_information',
   'set_coil_paper', 'get_coil_paper', 'set_identification_type', 'set_ticket_size',
   'set_animation_screen', 'set_buzzer_beep',
-  'load_users', 'update_users', 'remove_users', 'remove_admins', 'remove_templates',
+  'load_users', 'add_users', 'update_users', 'remove_users', 'remove_admins', 'remove_templates',
   'load_company',
 ]);
 
@@ -234,11 +235,14 @@ export class SessaoRep {
   pedir(comando, corpo = {}, { binario = false } = {}) {
     if (this.socket.destroyed) return Promise.reject(new Error('conexao fechada'));
     if (this.pendente) return Promise.reject(new Error('comando anterior ainda em andamento'));
-    const base = String(comando).split('?')[0];
+    const cmd = String(comando);
+    const qsIdx = cmd.indexOf('?');
+    const base = qsIdx >= 0 ? cmd.slice(0, qsIdx) : cmd;
+    const path = qsIdx >= 0 ? `/${base}.fcgi${cmd.slice(qsIdx)}` : `/${base}.fcgi`;
     if (!COMANDOS.has(base)) return Promise.reject(new Error(`comando nao permitido: ${base}`));
     const b = Buffer.from(JSON.stringify(corpo), 'utf-8');
     const req = Buffer.from(
-      `POST /${comando}.fcgi HTTP/1.1\r\nHost: idcloud\r\nUser-Agent: iZCloud/1.0\r\n` +
+      `POST ${path} HTTP/1.1\r\nHost: idcloud\r\nUser-Agent: iZCloud/1.0\r\n` +
       `Accept: */*\r\nContent-Type: application/json\r\n` +
       `Content-Length: ${b.length}\r\nConnection: keep-alive\r\n\r\n`, 'latin1');
     return new Promise((res, rej) => {
@@ -389,6 +393,106 @@ export async function lerEmpresa(ctx) {
   return r.dados?.company || null;
 }
 
+// Sincronizacao bidirecional de funcionarios na conexao do REP (canal iDCloud).
+// REP -> nuvem: le load_users, importa/atualiza pessoas e templates, vincula
+// ao REP e marca UltimoEnvio (o aparelho ja tem). Nuvem -> REP: envia
+// add_users/update_users dos vinculos pendentes (nunca enviados ou alterados
+// depois). Roda ANTES do get_afd, porque o get_afd fecha a conexao.
+export async function sincronizarUsuarios(ctx) {
+  const client = new IdCloudClient(getTenantPool(ctx.schema));
+  const usuarios = [];
+  for (let offset = 0, i = 0; i < 100; i++) {
+    const pagina = await lerFuncionarios(ctx, { limite: 100, offset, templates: true });
+    if (!pagina.length) break;
+    usuarios.push(...pagina);
+    offset += pagina.length;
+    if (pagina.length < 100) break;
+  }
+
+  const [[rep]] = await client.pool.query(
+    'SELECT id_Empregador, REPType FROM equipamentos WHERE id_Equipamento = ?', [ctx.id_reps]
+  );
+  const idEmp = rep?.id_Empregador || null;
+  const portaria = String(rep?.REPType || '1510') === '671' ? '671' : '1510';
+  const idField = portaria === '1510' ? 'pis' : 'cpf';
+
+  // Nuvem -> REP primeiro. Se o cloud tem alteracao pendente de um funcionario
+  // que ja existe no REP, ela precisa chegar antes de lermos o REP de volta;
+  // senao a versao antiga do aparelho apagaria a alteracao da nuvem.
+  const [pend] = await client.pool.query(
+    `SELECT p.id_pessoa, p.PIS, p.CPF, p.Nome, p.Codigo, p.Senha, p.Matricula
+       FROM equip_pessoa ep
+       JOIN pessoas p ON p.id_pessoa = ep.id_Pessoa
+      WHERE ep.id_Equipamento = ? AND p.ExcluidoDefinitivo = 0
+        AND (ep.UltimoEnvio IS NULL OR p.DataAtualizacao > ep.UltimoEnvio)`,
+    [ctx.id_reps]
+  );
+
+  let enviados = 0;
+  const pushDocs = new Set();
+  if (pend.length) {
+    const users = [];
+    for (const pes of pend) {
+      const u = {
+        pis: pes.PIS, cpf: pes.CPF, name: pes.Nome,
+        registration: pes.Matricula || pes.Codigo || 0,
+        code: pes.Codigo || 0,
+        password: pes.Senha || '1234',
+      };
+      const [tpl] = await client.pool.query(
+        'SELECT tipo, indice, dados FROM templates WHERE id_pessoa = ?', [pes.id_pessoa]
+      );
+      u.templates = tpl.filter((t) => t.tipo === 'digital')
+        .map((t) => ({ finger: t.indice, template: t.dados }));
+      u.facial = tpl.filter((t) => t.tipo === 'face')
+        .map((t) => ({ faceTemplate: t.dados }));
+      users.push(u);
+    }
+    const payload = montarPayloadUsuarios(users, portaria);
+    if (payload.length) {
+      payload.forEach((p) => pushDocs.add(String(p[idField])));
+      const noRep = new Set(usuarios.map((u) => String(u[idField] || '').replace(/\D/g, '')));
+      const qs = portaria === '671' ? '?mode=671' : '';
+      const novos = payload.filter((p) => !noRep.has(String(p[idField])));
+      const atuais = payload.filter((p) => noRep.has(String(p[idField])));
+      if (novos.length) await ctx.rep.pedir(`add_users${qs}`, { users: novos });
+      if (atuais.length) {
+        try {
+          await ctx.rep.pedir(`update_users${qs}`, { users: atuais });
+        } catch {
+          // Alguns firmwares aceitam add_users como upsert.
+          await ctx.rep.pedir(`add_users${qs}`, { users: atuais });
+        }
+      }
+      await client.marcarEnviados(ctx.id_reps, pend.map((p) => p.id_pessoa));
+      enviados = payload.length;
+    }
+  }
+
+  // REP -> nuvem: importa/atualiza funcionarios e templates que estao no REP.
+  // Quem acabou de ser enviado da nuvem (pushDocs) nao e' sobrescrito pela
+  // versao antiga lida antes do push.
+  let importados = 0;
+  for (const u of usuarios) {
+    const doc = String(u[idField] || '').replace(/\D/g, '');
+    if (pushDocs.has(doc)) continue;
+    const m = mapearUsuario(u);
+    if (!documentoValido(m.pis, m.cpf)) continue;
+    const idP = await client.importarPessoa({
+      ...m, portaria: m.tipo || portaria, id_Empregador: idEmp,
+    });
+    await client.vincularEquipamento(idP, ctx.id_reps, { enviado: true });
+    for (const t of (m.templates || [])) {
+      await client.gravarTemplate(idP, t.tipo, t.indice, t.dados);
+    }
+    importados++;
+  }
+
+  log(`sync usuarios de ${ctx.rep.nSerie}: ${usuarios.length} no REP, ` +
+    `${importados} conferidos, ${enviados} enviados`);
+  return { lidos: usuarios.length, importados, enviados };
+}
+
 // Coleta completa de uma conexao: baixa o AFD a partir do cursor, grava no
 // tenant e atualiza o estado. E' o que roda quando o REP conecta.
 export async function coletar(ctx, { limite = undefined } = {}) {
@@ -423,6 +527,15 @@ export async function coletar(ctx, { limite = undefined } = {}) {
           log(`importacao inicial falhou (a coleta continua): ${e.message}`);
         }
       }
+    }
+
+    // Sincronizacao bidirecional de funcionarios (antes do get_afd, que fecha
+    // a conexao). Falha aqui nao pode impedir a coleta do AFD.
+    try {
+      const s = await sincronizarUsuarios(ctx);
+      if (s.enviados) log(`coleta de ${ctx.rep.nSerie}: ${s.enviados} funcionario(s) enviados ao REP`);
+    } catch (e) {
+      log(`sync usuarios falhou (a coleta continua): ${e.message}`);
     }
 
     const est = await estadoColetaRep(schema, ctx.id_reps);

@@ -347,22 +347,16 @@ select.form-input option { background: var(--bg-secondary); color: var(--text-pr
       <!-- REPs -->
       <section data-pane="reps" class="fade-in">
         <div class="glass-card">
-          <h3><span id="h-probe"></span> 1. Sondar REP (auto-detecta 1510/671)</h3>
-          <p class="muted" style="margin-bottom:12px;">Use a porta do <b>web server</b> do REP (padrão 443; alguns firmwares usam 5432). O canal iDCloud sempre usa 443.</p>
-          <div class="row">
-            <div><label class="fld">IP do REP</label><input id="p_ip" class="form-input" placeholder="192.168.100.132" /></div>
-            <div><label class="fld">Porta do web server</label><input id="p_porta" class="form-input" value="443" title="Padrão 443; alguns firmwares usam 5432" /></div>
-            <div><label class="fld">Usuário</label><input id="p_user" class="form-input" value="admin" /></div>
-            <div><label class="fld">Senha</label><input id="p_pass" type="password" class="form-input" value="admin" /></div>
-          </div>
-          <button class="btn-primary" id="p_probe" style="margin-top:14px;">Sondar</button>
-          <div id="p_probe_out"></div>
+          <h3><span id="h-list"></span> REPs cadastrados</h3>
+          <p class="muted" style="margin-bottom:10px;">Cada REP pertence a um <b>empregador</b>. Use <b>Funcionários</b> para escolher quem fica vinculado a este REP: todos do empregador vêm marcados por padrão e você pode desmarcar quem quiser deixar de fora.</p>
+          <button class="btn-ghost" id="r_refresh">Atualizar</button>
+          <div id="r_list" style="margin-top:10px;"></div>
         </div>
-        <div class="glass-card" id="p_cadastro" style="margin-top:1.5rem;">
-          <h3><span id="h-cad"></span> 2. Cadastrar REP na nuvem</h3>
-          <p class="muted" style="margin-bottom:12px;">Se a nuvem não alcança o REP (rede do cliente/NAT), digite o número de série manualmente e cadastre. O <b>Sondar</b> só funciona quando o REP é alcançável a partir do servidor.</p>
+        <div class="glass-card" style="margin-top:1.5rem;">
+          <h3><span id="h-cad"></span> Cadastrar REP manualmente (canal iDCloud)</h3>
+          <p class="muted" style="margin-bottom:12px;">Para um REP remoto (atrás de NAT), informe o número de série e cadastre. O próprio REP conecta no canal iDCloud e se apresenta pelo serial.</p>
           <div class="row">
-            <div style="flex:2;"><label class="fld">Número de série (o id do equipamento)</label><input id="c_serial" class="form-input" placeholder="preenchido pelo Sondar ou digitado manualmente" /></div>
+            <div style="flex:2;"><label class="fld">Número de série (o id do equipamento)</label><input id="c_serial" class="form-input" placeholder="número de série do REP" /></div>
             <div><label class="fld">Nome</label><input id="c_nome" class="form-input" /></div>
             <div><label class="fld">IpAddress</label><input id="c_ip" class="form-input" /></div>
             <div><label class="fld">Porta</label><input id="c_porta" class="form-input" value="443" title="Padrão 443; alguns firmwares usam 5432" /></div>
@@ -385,9 +379,16 @@ select.form-input option { background: var(--bg-secondary); color: var(--text-pr
           <button class="btn-primary" id="c_save" style="margin-top:14px;">Cadastrar</button>
         </div>
         <div class="glass-card" style="margin-top:1.5rem;">
-          <h3><span id="h-list"></span> REPs cadastrados</h3>
-          <button class="btn-ghost" id="r_refresh">Atualizar</button>
-          <div id="r_list" style="margin-top:10px;"></div>
+          <h3><span id="h-probe"></span> Sondar REP (opcional, só na rede do servidor)</h3>
+          <p class="muted" style="margin-bottom:12px;">O <b>Sondar</b> roda no servidor do iZCloud, não no seu navegador. Se o iZCloud está na nuvem e o REP está na LAN do cliente (192.168.x.x), o servidor não alcança o REP; use o <b>Cadastrar manualmente</b> com o serial e o canal iDCloud. O Sondar só funciona com o iZCloud rodando na mesma rede do REP.</p>
+          <div class="row">
+            <div><label class="fld">IP do REP</label><input id="p_ip" class="form-input" placeholder="192.168.100.132" /></div>
+            <div><label class="fld">Porta do web server</label><input id="p_porta" class="form-input" value="443" title="Padrão 443; alguns firmwares usam 5432" /></div>
+            <div><label class="fld">Usuário</label><input id="p_user" class="form-input" value="admin" /></div>
+            <div><label class="fld">Senha</label><input id="p_pass" type="password" class="form-input" value="admin" /></div>
+          </div>
+          <button class="btn-primary" id="p_probe" style="margin-top:14px;">Sondar</button>
+          <div id="p_probe_out"></div>
         </div>
       </section>
 
@@ -689,9 +690,35 @@ function applyAuth() {
   $('nav_admin').classList.toggle('hidden', !(logged && PERFIL.tipo === 'conta' && PERFIL.papel === 'admin'));
   if (logged) {
     showPane('painel');
-    renderEmpresaBar();
-    if (temEmpresa()) { carregarPainel(); loadReps(); loadEmpregadores(); carregarVinculo(); if (podeGerenciar()) loadUsuarios(); }
+    if (EMPRESAS.length) {
+      renderEmpresaBar();
+      if (temEmpresa()) { carregarPainel(); loadReps(); loadEmpregadores(); carregarVinculo(); if (podeGerenciar()) loadUsuarios(); }
+    } else {
+      // Recarregou a pagina: TOKEN veio do localStorage mas EMPRESAS nao.
+      // Sem isso o cartao mostrava "Nenhuma empresa selecionada" enquanto as
+      // APIs (que usam EMP_SCHEMA salvo) continuavam funcionando.
+      carregarEmpresas();
+    }
     atualizarPerfil(); // papel pode ter mudado desde o ultimo login
+  }
+}
+
+async function carregarEmpresas() {
+  if (!TOKEN) return;
+  try {
+    const r = await api('/api/empresas');
+    EMPRESAS = Array.isArray(r) ? r : [];
+    if (!EMP_SCHEMA || !EMPRESAS.some(e => e.schema === EMP_SCHEMA)) {
+      if (EMPRESAS.length) selecionarEmpresa(EMPRESAS[0].schema, EMPRESAS[0].id_cliente);
+      else { EMP_SCHEMA = ''; EMP_ID = ''; }
+    }
+    renderEmpresaBar();
+    if (temEmpresa()) {
+      carregarPainel(); loadReps(); loadEmpregadores(); carregarVinculo();
+      if (podeGerenciar()) loadUsuarios();
+    }
+  } catch (e) {
+    if (/401|inv[aá]lido|expirado/i.test(e.message)) logout();
   }
 }
 
@@ -1144,15 +1171,13 @@ async function loadReps() {
         const acaoImportar = modo === 'rep_empurra'
           ? '<span class="muted" title="O canal iDCloud ja importa empresa/funcionarios na conexao do REP">canal automático</span>'
           : `<button class="btn-ghost" type="button" data-import="${r.id_Equipamento}" title="Le empresa/funcionarios do iDClass por IP/porta.">Importar</button>`;
-        const acaoVincularTodos = r.Empregador
-          ? `<button class="btn-ghost" type="button" data-vincular-todos="${r.id_Equipamento}" title="Vincula todos os funcionarios do empregador a este REP (marca como ja enviados)">Vincular todos</button>`
-          : '';
+        const acaoFuncionarios = `<button class="btn-ghost" type="button" data-funcionarios="${r.id_Equipamento}" title="Escolher funcionarios do empregador para vincular a este REP">Funcionários</button>`;
         return `<tr><td>${r.id_Equipamento}</td><td><b>${r.Nome || '-'}</b>
           <div class="muted" style="font-size:.72rem">série ${r.Serial || '-'}</div></td>
           <td>${r.IpAddress || '-'}:${r.Porta ?? '-'}</td><td>${r.REPType ? `<span class="pill c">${r.REPType}</span>` : '-'}</td><td>${modoPill}</td><td>${r.qtdePessoas ?? '-'}</td><td>${r.qtdeDigitais ?? '-'}</td>
           <td><select class="form-input" data-rep-empregador="${r.id_Equipamento}">${opcoesEmp}</select>
             ${r.EmpregadorDoc ? `<div class="muted" style="font-size:.72rem">${r.EmpregadorDoc}</div>` : ''}</td>
-          <td>${acaoVincularTodos} ${acaoImportar}</td></tr>`;
+          <td>${acaoFuncionarios} ${acaoImportar}</td></tr>`;
       }).join('') + '</tbody></table></div>';
     box.querySelectorAll('select[data-rep-empregador]').forEach((s) => {
       s.onchange = async () => {
@@ -1169,20 +1194,8 @@ async function loadReps() {
         }
       };
     });
-    box.querySelectorAll('button[data-vincular-todos]').forEach((b) => {
-      b.onclick = async () => {
-        b.disabled = true; b.textContent = 'Vinculando...';
-        try {
-          const r = await api('/api/reps/' + b.dataset.vincularTodos + '/vincular-todos', {
-            method: 'POST', body: JSON.stringify({}),
-          });
-          toast('Vinculados ' + (r.vinculados || 0) + ' funcionario(s) ao REP.', 'success');
-          await loadReps(); await carregarVinculo();
-        } catch (e) {
-          toast(e.message, 'error');
-          b.disabled = false; b.textContent = 'Vincular todos';
-        }
-      };
+    box.querySelectorAll('button[data-funcionarios]').forEach((b) => {
+      b.onclick = () => abrirFuncionariosRep(Number(b.dataset.funcionarios));
     });
     box.querySelectorAll('button[data-import]').forEach((b) => {
       b.onclick = async () => {
@@ -1282,6 +1295,68 @@ $('e_cancel').onclick = () => {
   $('e_id').value = ''; $('e_razao').value = ''; $('e_doc').value = '';
   $('e_cei').value = ''; $('e_local').value = ''; $('e_cancel').style.display = 'none';
 };
+
+async function abrirFuncionariosRep(id) {
+  try {
+    const [reps, emps] = await Promise.all([api('/api/reps'), api('/api/empregadores')]);
+    const rep = reps.find(r => Number(r.id_Equipamento) === Number(id));
+    if (!rep) { toast('REP nao encontrado.', 'error'); return; }
+    const idEmp = Number(rep.id_Empregador) || 0;
+    const emp = emps.find(e => Number(e.id_Empregador) === idEmp);
+    const pessoas = await api('/api/pessoas' + (idEmp ? `?id_Empregador=${idEmp}` : ''));
+    const vinculados = await api('/api/reps/' + id + '/funcionarios');
+    const linked = new Set((vinculados || []).map(Number));
+    const marcarTodos = linked.size === 0;
+    const todosMarcados = pessoas.length > 0 && (marcarTodos || pessoas.every(p => linked.has(Number(p.id_pessoa))));
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    overlay.innerHTML = `<div class="glass-card" style="max-width:760px;width:92%;padding:1.5rem;max-height:86vh;overflow:auto;">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;">
+        <h3 style="margin:0;">Funcionários do REP ${escHtml(rep.Nome || id)}</h3>
+        <button id="vf_x" style="background:none;border:none;color:var(--text-muted);cursor:pointer;font-size:1.2rem;">✕</button>
+      </div>
+      <p class="muted" style="margin:.5rem 0 1rem;">Empregador: <b>${escHtml(emp ? (emp.RazaoSocial || emp.CNPJ_CPF || ('Empregador ' + idEmp)) : 'sem empregador')}</b>. Marque quem deve ficar vinculado a este REP. Todos vêm marcados por padrão; desmarque para deixar de fora.</p>
+      <div class="row" style="align-items:center;gap:1.2rem;margin-bottom:10px;">
+        <label style="display:flex;gap:.4rem;align-items:center;"><input type="checkbox" id="vf_all" ${todosMarcados ? 'checked' : ''}> Marcar todos</label>
+        <label style="display:flex;gap:.4rem;align-items:center;"><input type="checkbox" id="vf_nao_reenviar" ${rep.ModoConexao === 'rep_empurra' ? 'checked' : ''}> Já estão no REP (não reenviar)</label>
+      </div>
+      <div id="vf_list" style="max-height:48vh;overflow:auto;">
+        ${pessoas.length ? '<div class="data-table-container"><table class="data-table"><thead><tr><th></th><th>ID</th><th>Nome</th><th>Doc</th><th>Empregador</th></tr></thead><tbody>' +
+          pessoas.map(p => `<tr><td><input type="checkbox" class="vf-chk" data-id="${p.id_pessoa}" ${(marcarTodos || linked.has(Number(p.id_pessoa))) ? 'checked' : ''}></td><td>${p.id_pessoa}</td><td>${escHtml(p.Nome || '-')}</td><td>${p.CPF || p.PIS || '-'}</td><td>${escHtml(emp ? (emp.RazaoSocial || emp.CNPJ_CPF || '') : (p.Empregador || '-'))}</td></tr>`).join('') +
+          '</tbody></table></div>' : '<p class="muted">Nenhum funcionário encontrado para este empregador. Cadastre o funcionário na aba Funcionários ou defina o empregador do REP.</p>'}
+      </div>
+      <div id="vf_msg" style="margin-top:10px;"></div>
+      <div style="display:flex;gap:.75rem;justify-content:flex-end;margin-top:1rem;">
+        <button class="btn-ghost" id="vf_cancel">Cancelar</button>
+        <button class="btn-primary" id="vf_save">Salvar vínculos</button>
+      </div>
+    </div>`;
+    document.body.appendChild(overlay);
+    const fechar = () => overlay.remove();
+    overlay.querySelector('#vf_x').onclick = fechar;
+    overlay.querySelector('#vf_cancel').onclick = fechar;
+    const chks = () => [...overlay.querySelectorAll('.vf-chk')];
+    const all = overlay.querySelector('#vf_all');
+    const atualizarAll = () => { all.checked = chks().length > 0 && chks().every(c => c.checked); };
+    all.onchange = () => { chks().forEach(c => { c.checked = all.checked; }); };
+    chks().forEach(c => { c.onchange = atualizarAll; });
+    overlay.querySelector('#vf_save').onclick = async () => {
+      const ids = chks().filter(c => c.checked).map(c => Number(c.dataset.id));
+      if (!ids.length && !confirm('Nenhum funcionário marcado. Isso remove todos os vínculos deste REP. Continuar?')) return;
+      try {
+        await api('/api/reps/' + id + '/funcionarios', {
+          method: 'PUT',
+          body: JSON.stringify({ ids, marcarEnviados: overlay.querySelector('#vf_nao_reenviar').checked }),
+        });
+        fechar();
+        toast('Vínculos do REP salvos (' + ids.length + ' funcionário(s)).', 'success');
+        await loadReps(); await carregarVinculo();
+      } catch (e) {
+        overlay.querySelector('#vf_msg').innerHTML = '<div class="msg err">' + escHtml(e.message) + '</div>';
+      }
+    };
+  } catch (e) { toast(e.message, 'error'); }
+}
 
 // ---------- Funcionários: vínculo ----------
 let V_REP = 0, V_PESSOAS = [], V_VINC = [], V_REPS = [], V_PENDING = null, BIO = {};

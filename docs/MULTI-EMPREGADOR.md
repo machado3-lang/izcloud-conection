@@ -97,8 +97,19 @@ ep.UltimoEnvio IS NULL OR p.DataAtualizacao > ep.UltimoEnvio
 ## 5. UI
 
 - Nova aba **Empregadores**: CRUD, contagem de REPs/funcionários, editar/excluir.
-- Aba **REPs**: cada REP tem um **select de empregador**; o vínculo é salvo na
-  hora (`PUT /api/reps/:id/empregador`).
+- Aba **REPs**:
+  - a lista de **REPs cadastrados** fica no topo;
+  - cada REP tem um **select de empregador** (salva na hora) e um botão
+    **Funcionários**;
+  - o botão **Funcionários** abre um modal com os funcionários daquele
+    empregador, todos marcados por padrão, com **Marcar todos** e a opção de
+    desmarcar quem quiser deixar de fora;
+  - a caixa **“Já estão no REP (não reenviar)”** marca `UltimoEnvio = NOW()`
+    nos vínculos novos (padrão ligado no `rep_empurra`), evitando reenviar quem
+    já está no equipamento;
+  - **Sondar** e **Cadastrar manualmente** ficam abaixo, como opções
+    secundárias (o Sondar roda no servidor; não alcança REP na LAN quando o
+    iZCloud está na nuvem).
 - Aba **Funcionários**:
   - filtro por **empregador**;
   - coluna “Empregador”;
@@ -135,22 +146,55 @@ ep.UltimoEnvio IS NULL OR p.DataAtualizacao > ep.UltimoEnvio
      que já o tenha.
    - O iZCloud mantém o cadastro para gestão, vínculo e geração do AFD 1510.
 
-## 7. Limitações / próxima fase
+## 7. Sincronização automática pelo canal iDCloud
 
-1. **Envio remoto de funcionários pelo canal iDCloud.**
-   Hoje `POST /api/pessoas/sincronizar` envia por **IP/porta**; funciona no
-   `nuvem_puxa` (LAN) e falha no `rep_empurra` (nuvem não alcança o REP).
-   Próximo passo: durante a conexão do REP no canal, antes do `get_afd`,
-   enviar `add_users`/`update_users` dos pendentes e marcar `UltimoEnvio`.
-2. **Envio de empregador ao REP.**
-   O firmware só expõe `load_company`; não há `set_company`/`add_company`
-   documentado/validado. O cadastro no iZCloud é manual e serve para gestão/AFD.
-3. **Exclusão de funcionário no REP.**
-   `remove_users` existe, mas ainda não há fila de exclusão. Hoje a remoção do
-   vínculo (`equip_pessoa`) não remove o usuário do equipamento.
-4. **Troca de empregador de um REP já vinculado.**
-   A validação impede novos vínculos cruzados, mas vínculos antigos devem ser
-   revisados ao trocar o empregador.
+O `get_idcloud` do REP informa `interval: 2078000` ms (~34,6 minutos). Esse é o
+**período entre ciclos de sincronização** do iDCloud, não o tempo de conexão. O
+REP conecta no canal de tempos em tempos (ou ao ligar/desligar o iDCloud) e,
+em cada conexão, o `idcloudServer` agora faz a sincronização **bidirecional**
+antes do `get_afd` (que fecha a conexão):
+
+1. lê `load_users` do REP (paginado, com templates);
+2. **nuvem → REP:** envia os vínculos pendentes
+   (`equip_pessoa.UltimoEnvio IS NULL OR p.DataAtualizacao > ep.UltimoEnvio`)
+   com `add_users` (novos) ou `update_users` (já existentes), e marca
+   `UltimoEnvio = NOW()`;
+3. **REP → nuvem:** importa/atualiza `pessoas`, templates e vínculos dos
+   funcionários que estão no aparelho (o aparelho vira a fonte para quem não
+   estava pendente na nuvem);
+4. só então baixa o AFD (cursor `ultimo_nsr` tipo 3).
+
+Com isso o comportamento fica igual ao iDCloud oficial para funcionários:
+
+- cadastrar/alterar um funcionário na nuvem e vinculá-lo ao REP → ele é enviado
+  automaticamente na próxima conexão do REP (até ~34 min, ou imediato ao
+  religar/forçar o iDCloud);
+- cadastrar/alterar um funcionário no equipamento → ele aparece/atualiza na
+  nuvem na próxima conexão, já vinculado ao REP;
+- `POST /api/pessoas/sincronizar` (“Enviar vinculados”) continua para o modo
+  `nuvem_puxa`/LAN e para envio imediato.
+
+> `add_users`/`update_users` usam `?mode=671` quando o REP é 671 (CPF); o
+> parser do canal aceita query string no comando.
+
+## 7.1 Limitações / próxima fase
+
+1. **Empregador no REP.** O firmware só expõe `load_company` (leitura); não há
+   `set_company`/`add_company` documentado/validado. O cadastro do empregador
+   no iZCloud serve para gestão, vínculo e geração do AFD 1510; para um REP
+   novo ele precisa ser configurado no equipamento (`REPCONFIG`) ou importado.
+2. **Exclusão de funcionário no REP.** `remove_users` existe, mas ainda não há
+   fila de exclusão; remover o vínculo no iZCloud não remove o usuário do
+   equipamento.
+3. **Conflito de edição simultânea.** Se o mesmo funcionário for alterado na
+   nuvem e no REP entre duas conexões, o canal envia primeiro a versão da nuvem
+   (pendente) e não sobrescreve de volta com a leitura antiga do REP; a versão
+   do aparelho é descartada nesse ciclo.
+4. **Troca de empregador de um REP já vinculado.** A validação impede novos
+   vínculos cruzados, mas vínculos antigos devem ser revisados ao trocar o
+   empregador.
+5. **Templates no sync periódico.** O `load_users` do canal lê com templates;
+   é mais pesado, mas mantém digitais/facial atualizados.
 
 ## 8. Migração de dados existentes
 
