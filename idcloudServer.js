@@ -479,6 +479,7 @@ export async function coletar(ctx, { limite = undefined } = {}) {
 // conexao (baixar AFD, ler usuarios, ...). O socket fecha quando o callback
 // termina - a sessao FCGI vale so enquanto a conexao estiver viva.
 export function criarServidor({ cert, key, porta = 443, host, aoConectar = coletar }) {
+  log(`atraso inicial do primeiro comando: ${process.env.IDCLOUD_FIRST_DELAY_MS || 5000}ms`);
   const servidor = tls.createServer({ cert, key, minVersion: 'TLSv1.2', maxVersion: 'TLSv1.2' }, (s) => {
     s.setTimeout(120000, () => s.destroy());
     atenderConexao(s)
