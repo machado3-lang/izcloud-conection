@@ -478,11 +478,11 @@ O `POST /dispositivos` devolve `push_base` e `push_url`. No iDFace, configure
 - Persistência dos arquivos: use o volume `afd_data` do `docker-compose.yml`
   (ou `IZCLOUD_AFD_DIR`); sem volume, some no redeploy.
 - O AFD **bruto** do iDClass é o **do REP**: o empregador no header é o que
-  está gravado no equipamento. O iZCloud cadastra o empregador para gestão, mas
-  ainda **não envia** um comando de empresa ao REP (`load_company` é leitura;
-  não há `add_company` documentado/validado). Já o gerador legado 1510
-  (`/api/afd/export`) usa `empregadores` e, se vazio, o perfil da empresa
-  (`clientes`) para montar o header.
+  está gravado no equipamento. O iZCloud grava esse empregador via
+  **`edit_company`** (botão **Enviar empresa** ou automático no canal quando o
+  cadastro muda). Já o gerador legado 1510 (`/api/afd/export`) usa
+  `empregadores` e, se vazio, o perfil da empresa (`clientes`) para montar o
+  header.
 - O gerador legado `/api/afd/export` só monta **1510** (header/trailer
   oficiais). Para **671** ele recusa de propósito: o header/trailer do 671 tem
   CRC do fabricante. Use o AFD bruto (`/api/afd/download` ou

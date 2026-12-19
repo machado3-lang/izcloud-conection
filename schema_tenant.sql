@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS equipamentos (
   Porta INT,
   Passcode VARCHAR(100),
   REPType CHAR(4),            -- '1510' ou '671' (auto-detectado ou manual)
+  EmpresaEnviadaEm DATETIME,  -- ultima vez que o empregador foi gravado no REP
   ModoConexao ENUM('nuvem_puxa','rep_empurra') DEFAULT 'nuvem_puxa',
         -- nuvem_puxa: iZCloud PUXA do REP (FCGI IP-direto, poller 60s)
         -- rep_empurra: REP EMPURRA para a nuvem (exige IP fixo/Cloudflare;
@@ -39,6 +40,7 @@ CREATE TABLE IF NOT EXISTS empregadores (
   CNPJ_CPF VARCHAR(20),
   CEI VARCHAR(20),
   CPF VARCHAR(20),
+  ResponsavelCPF VARCHAR(20),
   DataAtualizacao DATETIME
 );
 

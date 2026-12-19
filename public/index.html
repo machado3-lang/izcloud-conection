@@ -404,6 +404,7 @@ select.form-input option { background: var(--bg-secondary); color: var(--text-pr
             <div style="flex:2;"><label class="fld">Razão social</label><input id="e_razao" class="form-input" /></div>
             <div><label class="fld">CNPJ/CPF</label><input id="e_doc" class="form-input" /></div>
             <div><label class="fld">CEI</label><input id="e_cei" class="form-input" /></div>
+            <div><label class="fld">CPF do responsável</label><input id="e_resp" class="form-input" /></div>
             <div><label class="fld">Local</label><input id="e_local" class="form-input" /></div>
             <div><button class="btn-primary" id="e_save">Salvar empregador</button></div>
             <div><button class="btn-ghost" id="e_cancel" style="display:none;">Cancelar</button></div>
@@ -1172,12 +1173,15 @@ async function loadReps() {
           ? '<span class="muted" title="O canal iDCloud ja importa empresa/funcionarios na conexao do REP">canal automático</span>'
           : `<button class="btn-ghost" type="button" data-import="${r.id_Equipamento}" title="Le empresa/funcionarios do iDClass por IP/porta.">Importar</button>`;
         const acaoFuncionarios = `<button class="btn-ghost" type="button" data-funcionarios="${r.id_Equipamento}" title="Escolher funcionarios do empregador para vincular a este REP">Funcionários</button>`;
+        const acaoEnviarEmpresa = r.Empregador
+          ? `<button class="btn-ghost" type="button" data-enviar-empresa="${r.id_Equipamento}" title="Envia o empregador para a memoria do REP (edit_company)">Enviar empresa</button>`
+          : '';
         return `<tr><td>${r.id_Equipamento}</td><td><b>${r.Nome || '-'}</b>
           <div class="muted" style="font-size:.72rem">série ${r.Serial || '-'}</div></td>
           <td>${r.IpAddress || '-'}:${r.Porta ?? '-'}</td><td>${r.REPType ? `<span class="pill c">${r.REPType}</span>` : '-'}</td><td>${modoPill}</td><td>${r.qtdePessoas ?? '-'}</td><td>${r.qtdeDigitais ?? '-'}</td>
           <td><select class="form-input" data-rep-empregador="${r.id_Equipamento}">${opcoesEmp}</select>
             ${r.EmpregadorDoc ? `<div class="muted" style="font-size:.72rem">${r.EmpregadorDoc}</div>` : ''}</td>
-          <td>${acaoFuncionarios} ${acaoImportar}</td></tr>`;
+          <td>${acaoFuncionarios} ${acaoEnviarEmpresa} ${acaoImportar}</td></tr>`;
       }).join('') + '</tbody></table></div>';
     box.querySelectorAll('select[data-rep-empregador]').forEach((s) => {
       s.onchange = async () => {
@@ -1196,6 +1200,21 @@ async function loadReps() {
     });
     box.querySelectorAll('button[data-funcionarios]').forEach((b) => {
       b.onclick = () => abrirFuncionariosRep(Number(b.dataset.funcionarios));
+    });
+    box.querySelectorAll('button[data-enviar-empresa]').forEach((b) => {
+      b.onclick = async () => {
+        b.disabled = true; b.textContent = 'Enviando...';
+        try {
+          const r = await api('/api/reps/' + b.dataset.enviarEmpresa + '/enviar-empresa', {
+            method: 'POST', body: JSON.stringify({}),
+          });
+          toast(r.pendente ? (r.aviso || 'Empresa pendente para a proxima conexao do REP.') : 'Empregador enviado ao REP.', 'success');
+          await loadReps();
+        } catch (e) {
+          toast(e.message, 'error');
+        }
+        b.disabled = false; b.textContent = 'Enviar empresa';
+      };
     });
     box.querySelectorAll('button[data-import]').forEach((b) => {
       b.onclick = async () => {
@@ -1227,10 +1246,10 @@ async function loadEmpregadores() {
     if (!rows.length) {
       box.innerHTML = '<p class="muted">Nenhum empregador cadastrado.</p>';
     } else {
-      box.innerHTML = '<div class="data-table-container"><table class="data-table"><thead><tr><th>ID</th><th>Razão social</th><th>CNPJ/CPF</th><th>CEI</th><th>REPs</th><th>Funcionários</th><th>Ações</th></tr></thead><tbody>' +
+      box.innerHTML = '<div class="data-table-container"><table class="data-table"><thead><tr><th>ID</th><th>Razão social</th><th>CNPJ/CPF</th><th>CEI</th><th>Resp. CPF</th><th>REPs</th><th>Funcionários</th><th>Ações</th></tr></thead><tbody>' +
         rows.map(e => `<tr><td>${e.id_Empregador}</td>
           <td><b>${e.RazaoSocial || '-'}</b><div class="muted" style="font-size:.72rem">${e.Local || ''}</div></td>
-          <td>${e.CNPJ_CPF || '-'}</td><td>${e.CEI || '-'}</td><td>${e.reps ?? 0}</td><td>${e.pessoas ?? 0}</td>
+          <td>${e.CNPJ_CPF || '-'}</td><td>${e.CEI || '-'}</td><td>${e.ResponsavelCPF || '-'}</td><td>${e.reps ?? 0}</td><td>${e.pessoas ?? 0}</td>
           <td><button class="btn-ghost" data-emp-edit="${e.id_Empregador}">Editar</button>
               <button class="btn-ghost" data-emp-del="${e.id_Empregador}">Excluir</button></td></tr>`).join('') +
         '</tbody></table></div>';
@@ -1260,6 +1279,7 @@ function editarEmpregador(id) {
   $('e_razao').value = e.RazaoSocial || '';
   $('e_doc').value = e.CNPJ_CPF || '';
   $('e_cei').value = e.CEI || '';
+  $('e_resp').value = e.ResponsavelCPF || '';
   $('e_local').value = e.Local || '';
   $('e_cancel').style.display = 'inline-block';
   $('e_razao').focus();
@@ -1278,6 +1298,7 @@ $('e_save').onclick = async () => {
     RazaoSocial: $('e_razao').value.trim(),
     CNPJ_CPF: $('e_doc').value.replace(/\D/g, ''),
     CEI: $('e_cei').value.replace(/\D/g, ''),
+    ResponsavelCPF: $('e_resp').value.replace(/\D/g, ''),
     Local: $('e_local').value.trim(),
   };
   if (!body.RazaoSocial) { toast('Informe a razão social.', 'error'); return; }
@@ -1287,13 +1308,13 @@ $('e_save').onclick = async () => {
     });
     toast(id ? 'Empregador atualizado.' : 'Empregador cadastrado.', 'success');
     $('e_id').value = ''; $('e_razao').value = ''; $('e_doc').value = '';
-    $('e_cei').value = ''; $('e_local').value = ''; $('e_cancel').style.display = 'none';
+    $('e_cei').value = ''; $('e_resp').value = ''; $('e_local').value = ''; $('e_cancel').style.display = 'none';
     await loadEmpregadores(); await loadReps(); await carregarVinculo();
   } catch (e) { toast(e.message, 'error'); }
 };
 $('e_cancel').onclick = () => {
   $('e_id').value = ''; $('e_razao').value = ''; $('e_doc').value = '';
-  $('e_cei').value = ''; $('e_local').value = ''; $('e_cancel').style.display = 'none';
+  $('e_cei').value = ''; $('e_resp').value = ''; $('e_local').value = ''; $('e_cancel').style.display = 'none';
 };
 
 async function abrirFuncionariosRep(id) {

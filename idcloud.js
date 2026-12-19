@@ -347,6 +347,9 @@ export class IdCloudClient {
     const tipo = Number(empresa.tipo_doc || 0);
     const tipoDocumento = tipo === 2 ? 'CPF' : 'CNPJ';
     const cpf = tipo === 2 ? doc : null;
+    // `empresa.cpf` no load_company e' o CPF do responsavel (nao o documento
+    // do empregador, que vem em cpf_cnpj). Guardamos separado.
+    const responsavel = String(empresa.cpf || '').replace(/\D/g, '') || null;
 
     let id = null;
     if (doc) {
@@ -356,15 +359,15 @@ export class IdCloudClient {
       if (ex.length) {
         id = ex[0].id_Empregador;
         await this.pool.query(
-          'UPDATE empregadores SET RazaoSocial=?, Local=?, CEI=?, CPF=?, DataAtualizacao=NOW() WHERE id_Empregador=?',
-          [nome, local, cei, cpf, id]
+          'UPDATE empregadores SET RazaoSocial=?, Local=?, CEI=?, CPF=?, ResponsavelCPF=?, DataAtualizacao=NOW() WHERE id_Empregador=?',
+          [nome, local, cei, cpf, responsavel, id]
         );
       }
     }
     if (!id) {
       const [r] = await this.pool.query(
-        'INSERT INTO empregadores (RazaoSocial, Local, CNPJ_CPF, CEI, CPF, DataAtualizacao) VALUES (?, ?, ?, ?, ?, NOW())',
-        [nome, local, doc, cei, cpf]
+        'INSERT INTO empregadores (RazaoSocial, Local, CNPJ_CPF, CEI, CPF, ResponsavelCPF, DataAtualizacao) VALUES (?, ?, ?, ?, ?, ?, NOW())',
+        [nome, local, doc, cei, cpf, responsavel]
       );
       id = r.insertId;
     }
@@ -395,6 +398,7 @@ export class IdCloudClient {
     const local = String(p.Local || p.local || '').slice(0, 100) || null;
     const doc = String(p.CNPJ_CPF || p.cnpj || p.cpf || '').replace(/\D/g, '') || null;
     const cei = String(p.CEI || p.cei || '').replace(/\D/g, '') || null;
+    const responsavel = String(p.ResponsavelCPF || p.responsavel_cpf || '').replace(/\D/g, '') || null;
     const tipo = (p.tipo_documento || (doc && doc.length === 11 ? 'CPF' : 'CNPJ')).toUpperCase();
     const cpf = tipo === 'CPF' ? doc : null;
     if (!nome) throw new Error('Informe a razao social do empregador');
@@ -405,22 +409,22 @@ export class IdCloudClient {
       );
       if (ex.length) {
         await this.pool.query(
-          `UPDATE empregadores SET RazaoSocial=?, Local=?, CNPJ_CPF=?, CEI=?, CPF=?,
+          `UPDATE empregadores SET RazaoSocial=?, Local=?, CNPJ_CPF=?, CEI=?, CPF=?, ResponsavelCPF=?,
                   DataAtualizacao=NOW() WHERE id_Empregador=?`,
-          [nome, local, doc, cei, cpf, ex[0].id_Empregador]
+          [nome, local, doc, cei, cpf, responsavel, ex[0].id_Empregador]
         );
         return { id_Empregador: ex[0].id_Empregador, RazaoSocial: nome, Local: local,
-          CNPJ_CPF: doc, CEI: cei, tipo_documento: tipo };
+          CNPJ_CPF: doc, CEI: cei, ResponsavelCPF: responsavel, tipo_documento: tipo };
       }
     }
     const [r] = await this.pool.query(
       `INSERT INTO empregadores
-        (RazaoSocial, Local, CNPJ_CPF, CEI, CPF, DataAtualizacao)
-       VALUES (?, ?, ?, ?, ?, NOW())`,
-      [nome, local, doc, cei, cpf]
+        (RazaoSocial, Local, CNPJ_CPF, CEI, CPF, ResponsavelCPF, DataAtualizacao)
+       VALUES (?, ?, ?, ?, ?, ?, NOW())`,
+      [nome, local, doc, cei, cpf, responsavel]
     );
     return { id_Empregador: r.insertId, RazaoSocial: nome, Local: local,
-      CNPJ_CPF: doc, CEI: cei, tipo_documento: tipo };
+      CNPJ_CPF: doc, CEI: cei, ResponsavelCPF: responsavel, tipo_documento: tipo };
   }
 
   async atualizarEmpregador(id, p = {}) {
@@ -428,15 +432,16 @@ export class IdCloudClient {
     const local = String(p.Local || p.local || '').slice(0, 100) || null;
     const doc = String(p.CNPJ_CPF || p.cnpj || p.cpf || '').replace(/\D/g, '') || null;
     const cei = String(p.CEI || p.cei || '').replace(/\D/g, '') || null;
+    const responsavel = String(p.ResponsavelCPF || p.responsavel_cpf || '').replace(/\D/g, '') || null;
     const tipo = (p.tipo_documento || (doc && doc.length === 11 ? 'CPF' : 'CNPJ')).toUpperCase();
     const cpf = tipo === 'CPF' ? doc : null;
     await this.pool.query(
-      `UPDATE empregadores SET RazaoSocial=?, Local=?, CNPJ_CPF=?, CEI=?, CPF=?,
+      `UPDATE empregadores SET RazaoSocial=?, Local=?, CNPJ_CPF=?, CEI=?, CPF=?, ResponsavelCPF=?,
               DataAtualizacao=NOW() WHERE id_Empregador=?`,
-      [nome, local, doc, cei, cpf, Number(id)]
+      [nome, local, doc, cei, cpf, responsavel, Number(id)]
     );
     return { id_Empregador: Number(id), RazaoSocial: nome, Local: local,
-      CNPJ_CPF: doc, CEI: cei, tipo_documento: tipo };
+      CNPJ_CPF: doc, CEI: cei, ResponsavelCPF: responsavel, tipo_documento: tipo };
   }
 
   async removerEmpregador(id) {

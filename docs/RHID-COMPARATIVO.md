@@ -437,10 +437,12 @@ continuam apontando para o vínculo antigo.
 8. **AFDT/ACJEF 1510 no RHiD**: são compatibilidade. O REP-P está em 671; os
    arquivos 1510 usam PIS do cadastro. O iZCloud deve decidir se emite os dois
    conjuntos ou só o da portaria ativa.
-9. **Empregador no AFD do iDClass**: o header vem do REP. O iZCloud cadastra o
-   empregador para gestão, mas ainda não envia um comando de empresa ao REP
-   (`load_company` é leitura; `add_company` não foi documentado/validado). O
-   cadastro precisa existir no REP ou ser importado dele.
+9. **Empregador no AFD do iDClass**: o header vem do REP. O iZCloud grava o
+   empregador no REP pelo comando **`edit_company`** (confirmado no firmware:
+   `tipo_doc` 1=CNPJ/2=CPF, `cpf_cnpj`, `cei`, `cpf` do responsável, `name`,
+   `address`). O envio é manual pelo botão **Enviar empresa** ou automático no
+   canal quando o cadastro muda (`DataAtualizacao` > `EmpresaEnviadaEm`). O
+   cadastro no iZCloud deixa de ser só gestão: ele é a fonte para o REP.
 
 ## 14. O que já existe e o que falta
 

@@ -1139,8 +1139,28 @@ truncamento; `offset`/`nsrInicial` continuam ignorados e não são necessários.
 ```
 
 O iZCloud grava em `empregadores` (`RazaoSocial`, `Local`, `CNPJ_CPF`, `CEI`,
-`CPF`), aponta `equipamentos.id_Empregador` e preenche o perfil da empresa
-(`clientes.razao_social`/`cnpj`/`endereco`) **somente se estiver vazio**.
+`CPF`, `ResponsavelCPF`), aponta `equipamentos.id_Empregador` e preenche o perfil
+da empresa (`clientes.razao_social`/`cnpj`/`endereco`) **somente se estiver
+vazio**.
+
+**Gravação (`edit_company`)** — confirmado no firmware `fw.bin` e testado no REP
+real em 19/12/2026:
+
+```text
+POST /edit_company.fcgi   {"session":"...","company":{
+  "tipo_doc": 2,          // 1=CNPJ, 2=CPF
+  "cpf_cnpj": 27233456100,
+  "cei": 0,
+  "cpf": 1,               // CPF do responsável
+  "name": "FERNANDO DE CASTRO",
+  "address": "GRANJA NOSSA SENHORA APARECIDA, ..." }}
+-> {}                     // sucesso; load_company confirma os dados
+```
+
+O iZCloud expõe `POST /api/reps/:id/enviar-empresa`: no `nuvem_puxa`/LAN envia
+na hora; no `rep_empurra` marca `equipamentos.EmpresaEnviadaEm = NULL` e o canal
+envia na próxima conexão (`sincronizarEmpresa`, antes do `get_afd`). O canal
+também reenvia quando `empregadores.DataAtualizacao > EmpresaEnviadaEm`.
 
 ### 16.3 Funcionários (`load_users`)
 

@@ -6,7 +6,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
-import { probe, enviarUsuarios } from './repClient.js';
+import { probe, enviarUsuarios, enviarEmpresa } from './repClient.js';
 import { importarDoRep } from './importarRep.js';
 import { IdCloudClient } from './idcloud.js';
 import { gerarPorPeriodo } from './afd.js';
@@ -873,6 +873,48 @@ app.post('/api/reps/:id/vincular-todos', async (req, res) => {
     );
     res.json({ ok: true, ...r });
   } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+// Envia o empregador para a memoria do REP (edit_company).
+// nuvem_puxa/LAN: envia na hora por IP/porta.
+// rep_empurra: marca pendente; o canal envia na proxima conexao do REP.
+app.post('/api/reps/:id/enviar-empresa', async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const client = new IdCloudClient(req.db);
+    const [rows] = await client.pool.query(
+      `SELECT q.id_Equipamento, q.IpAddress, q.Porta, q.Passcode, q.ModoConexao,
+              e.id_Empregador, e.RazaoSocial, e.Local, e.CNPJ_CPF, e.CEI, e.CPF, e.ResponsavelCPF
+         FROM equipamentos q
+         LEFT JOIN empregadores e ON e.id_Empregador = q.id_Empregador
+        WHERE q.id_Equipamento = ?`, [id]
+    );
+    if (!rows.length) return res.status(404).json({ error: 'REP nao encontrado' });
+    const rep = rows[0];
+    if (!rep.id_Empregador) {
+      return res.status(400).json({ error: 'Defina o empregador do REP primeiro' });
+    }
+    if ((rep.ModoConexao || 'nuvem_puxa') === 'rep_empurra') {
+      await client.pool.query(
+        'UPDATE equipamentos SET EmpresaEnviadaEm = NULL WHERE id_Equipamento = ?', [id]
+      );
+      return res.json({
+        ok: true, pendente: true,
+        aviso: 'A empresa sera enviada na proxima conexao do REP (canal iDCloud).',
+      });
+    }
+    if (!rep.IpAddress) {
+      return res.status(400).json({ error: 'REP sem IP cadastrado para envio imediato' });
+    }
+    const r = await enviarEmpresa(
+      rep.IpAddress, rep.Porta || 443, rep, 'admin',
+      rep.Passcode || process.env.REP_ADMIN_SENHA || 'admin'
+    );
+    await client.pool.query(
+      'UPDATE equipamentos SET EmpresaEnviadaEm = NOW() WHERE id_Equipamento = ?', [id]
+    );
+    res.json({ ok: true, enviado: true, rep: r });
+  } catch (e) { res.status(502).json({ error: e.message }); }
 });
 
 // ---------- Pessoas (escopo do tenant) ----------

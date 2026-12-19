@@ -96,11 +96,18 @@ ep.UltimoEnvio IS NULL OR p.DataAtualizacao > ep.UltimoEnvio
 
 ## 5. UI
 
-- Nova aba **Empregadores**: CRUD, contagem de REPs/funcionários, editar/excluir.
+- Nova aba **Empregadores**: CRUD (inclui **CPF do responsável**), contagem de
+  REPs/funcionários, editar/excluir.
 - Aba **REPs**:
   - a lista de **REPs cadastrados** fica no topo;
-  - cada REP tem um **select de empregador** (salva na hora) e um botão
-    **Funcionários**;
+  - cada REP tem um **select de empregador** (salva na hora), o botão
+    **Funcionários** e o botão **Enviar empresa**;
+  - o botão **Enviar empresa** grava o empregador na memória do REP via
+    `edit_company`:
+    - no `nuvem_puxa`/LAN envia na hora por IP/porta;
+    - no `rep_empurra` marca pendente e o canal envia na próxima conexão do REP;
+  - o canal também envia automaticamente quando o cadastro do empregador muda
+    (`empregadores.DataAtualizacao > equipamentos.EmpresaEnviadaEm`);
   - o botão **Funcionários** abre um modal com os funcionários daquele
     empregador, todos marcados por padrão, com **Marcar todos** e a opção de
     desmarcar quem quiser deixar de fora;
@@ -140,11 +147,14 @@ ep.UltimoEnvio IS NULL OR p.DataAtualizacao > ep.UltimoEnvio
 5. Envie com **“Enviar vinculados”**:
    - envia só quem nunca foi enviado ou mudou;
    - depois marca `UltimoEnvio`.
-6. O cadastro do **empregador** no REP é manual:
-   - o firmware expõe apenas `load_company` (leitura);
-   - configure o empregador no equipamento (`REPCONFIG`) ou importe de um REP
-     que já o tenha.
-   - O iZCloud mantém o cadastro para gestão, vínculo e geração do AFD 1510.
+6. O cadastro do **empregador** no REP é feito pelo comando `edit_company`
+   (confirmado no firmware: `tipo_doc` 1=CNPJ/2=CPF, `cpf_cnpj`, `cei`, `cpf`
+   do responsável, `name`, `address`):
+   - no `nuvem_puxa`/LAN, use **Enviar empresa** (envia por IP/porta);
+   - no `rep_empurra`, **Enviar empresa** marca pendente; o canal envia na
+     próxima conexão do REP (antes do `get_afd`);
+   - o canal também reenvia automaticamente quando o empregador é editado no
+     iZCloud (`DataAtualizacao` maior que `EmpresaEnviadaEm`).
 
 ## 7. Sincronização automática pelo canal iDCloud
 
@@ -179,10 +189,13 @@ Com isso o comportamento fica igual ao iDCloud oficial para funcionários:
 
 ## 7.1 Limitações / próxima fase
 
-1. **Empregador no REP.** O firmware só expõe `load_company` (leitura); não há
-   `set_company`/`add_company` documentado/validado. O cadastro do empregador
-   no iZCloud serve para gestão, vínculo e geração do AFD 1510; para um REP
-   novo ele precisa ser configurado no equipamento (`REPCONFIG`) ou importado.
+1. **Empregador no REP (implementado).**
+   O firmware tem `load_company` (leitura) e **`edit_company`** (gravação). O
+   iZCloud envia pelo botão **Enviar empresa** e automaticamente quando o
+   cadastro muda. Campos enviados: `tipo_doc` (1=CNPJ/2=CPF), `cpf_cnpj`,
+   `cei`, `cpf` (CPF do responsável), `name`, `address`.
+   Se o cloud não tiver o CPF do responsável (cadastro importado antigo), o
+   canal lê o `load_company` do REP para não apagar o valor que já está lá.
 2. **Exclusão de funcionário no REP.** `remove_users` existe, mas ainda não há
    fila de exclusão; remover o vínculo no iZCloud não remove o usuário do
    equipamento.

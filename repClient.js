@@ -151,6 +151,39 @@ export async function lerEmpresa(ip, porta, usuario = 'admin', senha = 'admin') 
   return r?.company || null;
 }
 
+// Monta o objeto `company` do comando `edit_company` (firmware iDClass).
+// Campos (extraidos do firmware/UI oficial): tipo_doc 1=CNPJ/2=CPF, cpf_cnpj
+// (documento do empregador), cei, cpf (CPF do responsavel), name, address.
+export function montarCompanyPayload(emp = {}) {
+  const doc = String(emp.CNPJ_CPF || emp.cnpj_cnpj || emp.cnpj || '').replace(/\D/g, '');
+  const tipo = (emp.tipo_documento === 'CPF' || doc.length === 11) ? 2 : 1;
+  const cei = String(emp.CEI || emp.cei || '').replace(/\D/g, '');
+  let resp = String(emp.ResponsavelCPF || emp.responsavel_cpf || '').replace(/\D/g, '');
+  if (!resp) {
+    const cpfAlt = String(emp.CPF || emp.cpf || '').replace(/\D/g, '');
+    // No import antigo `CPF` podia ser o proprio documento do empregador
+    // (tipo CPF); so usa como responsavel se for diferente.
+    if (cpfAlt && cpfAlt !== doc) resp = cpfAlt;
+  }
+  return {
+    tipo_doc: tipo,
+    cpf_cnpj: Number(doc) || 0,
+    cei: Number(cei) || 0,
+    cpf: Number(resp) || 0,
+    name: String(emp.RazaoSocial || emp.razao_social || emp.name || '').slice(0, 150),
+    address: String(emp.Local || emp.local || emp.address || '').slice(0, 100),
+  };
+}
+
+// Grava o empregador na memoria do REP (comando `edit_company`, validado no
+// firmware). Usado no modo nuvem_puxa/LAN e pelo canal iDCloud.
+export async function enviarEmpresa(ip, porta, emp, usuario = 'admin', senha = 'admin') {
+  const sess = await login(ip, porta, usuario, senha);
+  const company = montarCompanyPayload(emp);
+  const r = await proxyREP(ip, porta, 'edit_company', { session: sess, company });
+  return r;
+}
+
 // Mapeia um usuario cru do REP para o formato interno, de forma defensiva.
 //
 // No firmware real os templates vem como array de STRINGS base64 (um por

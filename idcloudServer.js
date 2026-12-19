@@ -20,7 +20,7 @@ import tls from 'tls';
 import { parseAFD, detectarTipo } from './afd.js';
 import { salvarArquivoAfd } from './afdStore.js';
 import { IdCloudClient } from './idcloud.js';
-import { montarPayloadUsuarios, mapearUsuario } from './repClient.js';
+import { montarPayloadUsuarios, mapearUsuario, montarCompanyPayload } from './repClient.js';
 import { getTenantPool, registrarConexaoRep, registrarColetaRep, estadoColetaRep, buscarRepPorSerial } from './core.js';
 import { importarDoRep, documentoValido } from './importarRep.js';
 
@@ -37,7 +37,7 @@ export const COMANDOS = new Set([
   'set_coil_paper', 'get_coil_paper', 'set_identification_type', 'set_ticket_size',
   'set_animation_screen', 'set_buzzer_beep',
   'load_users', 'add_users', 'update_users', 'remove_users', 'remove_admins', 'remove_templates',
-  'load_company',
+  'load_company', 'edit_company',
 ]);
 
 // Uma "vaga": qual REP esta autorizado a usar a proxima conexao. A vaga precisa
@@ -393,6 +393,54 @@ export async function lerEmpresa(ctx) {
   return r.dados?.company || null;
 }
 
+// Envia o empregador do cloud para a memoria do REP (comando `edit_company`,
+// confirmado no firmware). So envia quando nunca enviou ou quando o cadastro do
+// empregador mudou depois do ultimo envio; o botao "Enviar empresa" forca
+// zerando EmpresaEnviadaEm. Se o cloud nao tiver o CPF do responsavel, le do
+// proprio REP (load_company) para nao apagar o que ja esta gravado.
+export async function sincronizarEmpresa(ctx) {
+  const client = new IdCloudClient(getTenantPool(ctx.schema));
+  const [[rep]] = await client.pool.query(
+    `SELECT q.id_Equipamento, q.EmpresaEnviadaEm,
+            e.id_Empregador, e.RazaoSocial, e.Local, e.CNPJ_CPF, e.CEI, e.CPF,
+            e.ResponsavelCPF, e.DataAtualizacao
+       FROM equipamentos q
+       JOIN empregadores e ON e.id_Empregador = q.id_Empregador
+      WHERE q.id_Equipamento = ?`, [ctx.id_reps]
+  );
+  if (!rep) return { enviado: false, motivo: 'sem empregador' };
+
+  const enviadaEm = rep.EmpresaEnviadaEm ? new Date(rep.EmpresaEnviadaEm) : null;
+  const alterada = rep.DataAtualizacao ? new Date(rep.DataAtualizacao) : null;
+  const pendente = !enviadaEm || (alterada && alterada > enviadaEm);
+  if (!pendente) return { enviado: false, motivo: 'sem alteracao' };
+
+  let emp = rep;
+  if (!emp.ResponsavelCPF) {
+    try {
+      const atual = await lerEmpresa(ctx);
+      if (atual?.cpf) {
+        emp = { ...emp, ResponsavelCPF: String(atual.cpf) };
+        await client.pool.query(
+          'UPDATE empregadores SET ResponsavelCPF = ? WHERE id_Empregador = ?',
+          [String(atual.cpf), rep.id_Empregador]
+        );
+      }
+    } catch { /* segue com CPF 0 */ }
+  }
+
+  const company = montarCompanyPayload({
+    ...emp,
+    tipo_documento: String(emp.CNPJ_CPF || '').replace(/\D/g, '').length === 11 ? 'CPF' : 'CNPJ',
+  });
+  await ctx.rep.pedir('edit_company', { session: ctx.rep.session, company });
+  await client.pool.query(
+    'UPDATE equipamentos SET EmpresaEnviadaEm = NOW() WHERE id_Equipamento = ?', [ctx.id_reps]
+  );
+  log(`empresa enviada ao ${ctx.rep.nSerie}: ${company.name || company.cpf_cnpj}`);
+  return { enviado: true, company };
+}
+
 // Sincronizacao bidirecional de funcionarios na conexao do REP (canal iDCloud).
 // REP -> nuvem: le load_users, importa/atualiza pessoas e templates, vincula
 // ao REP e marca UltimoEnvio (o aparelho ja tem). Nuvem -> REP: envia
@@ -527,6 +575,14 @@ export async function coletar(ctx, { limite = undefined } = {}) {
           log(`importacao inicial falhou (a coleta continua): ${e.message}`);
         }
       }
+    }
+
+    // Empregador: envia ao REP quando cadastrado/alterado (ou forcado pelo
+    // botao "Enviar empresa"). Antes do get_afd, que fecha a conexao.
+    try {
+      await sincronizarEmpresa(ctx);
+    } catch (e) {
+      log(`sync empresa falhou (a coleta continua): ${e.message}`);
     }
 
     // Sincronizacao bidirecional de funcionarios (antes do get_afd, que fecha

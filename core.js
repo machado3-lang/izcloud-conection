@@ -329,7 +329,8 @@ const TENANT_EXTRAS = {
   empregadores: `CREATE TABLE IF NOT EXISTS empregadores (
     id_Empregador INT AUTO_INCREMENT PRIMARY KEY,
     RazaoSocial VARCHAR(50), Local VARCHAR(100),
-    CNPJ_CPF VARCHAR(20), CEI VARCHAR(20), CPF VARCHAR(20))`,
+    CNPJ_CPF VARCHAR(20), CEI VARCHAR(20), CPF VARCHAR(20),
+    ResponsavelCPF VARCHAR(20), DataAtualizacao DATETIME)`,
   departamentos: `CREATE TABLE IF NOT EXISTS departamentos (
     id_departamento INT AUTO_INCREMENT PRIMARY KEY,
     nome VARCHAR(50), todos BIT DEFAULT 0)`,
@@ -491,6 +492,8 @@ export async function aplicarMigracoesTenant(schema) {
     ['pessoas', 'DataAtualizacao', 'DATETIME'],
     ['equip_pessoa', 'UltimoEnvio', 'DATETIME'],
     ['empregadores', 'DataAtualizacao', 'DATETIME'],
+    ['empregadores', 'ResponsavelCPF', 'VARCHAR(20)'],
+    ['equipamentos', 'EmpresaEnviadaEm', 'DATETIME'],
   ];
   for (const [tabela, coluna, tipo] of colunas) {
     const [ex] = await pool.query(
