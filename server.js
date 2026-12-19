@@ -862,6 +862,17 @@ app.put('/api/reps/:id/empregador', async (req, res) => {
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
+// Recupera os vinculos equip_pessoa de todos os funcionarios do empregador.
+// Marca como ja enviados (o REP importado ja tinha esses funcionarios).
+app.post('/api/reps/:id/vincular-todos', async (req, res) => {
+  try {
+    const r = await new IdCloudClient(req.db).vincularTodosDoEmpregador(
+      req.params.id, { enviado: req.body?.enviado !== false }
+    );
+    res.json({ ok: true, ...r });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
 // ---------- Pessoas (escopo do tenant) ----------
 app.get('/api/pessoas', async (req, res) => {
   try {

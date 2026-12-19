@@ -525,6 +525,21 @@ export async function aplicarMigracoesTenant(schema) {
           SET p.id_Empregador = q.id_Empregador
         WHERE p.id_Empregador IS NULL AND q.id_Empregador IS NOT NULL`
     );
+    // Tenant com UM unico empregador: funcionarios/REPs sem empregador herdam
+    // esse empregador. Resolve o caso em que os vinculos equip_pessoa foram
+    // perdidos antes da migracao multi-empregador (o backfill acima nao acha).
+    await pool.query(
+      `UPDATE pessoas p
+          SET p.id_Empregador = (SELECT e.id_Empregador FROM empregadores e ORDER BY e.id_Empregador LIMIT 1)
+        WHERE p.id_Empregador IS NULL
+          AND (SELECT COUNT(*) FROM empregadores) = 1`
+    );
+    await pool.query(
+      `UPDATE equipamentos q
+          SET q.id_Empregador = (SELECT e.id_Empregador FROM empregadores e ORDER BY e.id_Empregador LIMIT 1)
+        WHERE q.id_Empregador IS NULL
+          AND (SELECT COUNT(*) FROM empregadores) = 1`
+    );
   } catch (e) {
     console.error(`[migracao-tenant] ${schema}: backfill id_Empregador falhou:`, e.message);
   }

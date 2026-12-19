@@ -262,6 +262,32 @@ export class IdCloudClient {
     );
   }
 
+  // Recupera/vincula TODOS os funcionarios do empregador do REP de uma vez.
+  // Marca UltimoEnvio=NOW() porque o caso tipico e' um REP que ja tinha os
+  // funcionarios (importados) e perdeu os vinculos equip_pessoa. Para mandar
+  // funcionarios novos, use o vinculo individual + "Enviar vinculados".
+  async vincularTodosDoEmpregador(idEquipamento, { enviado = true } = {}) {
+    const [[rep]] = await this.pool.query(
+      'SELECT id_Empregador FROM equipamentos WHERE id_Equipamento = ?', [Number(idEquipamento)]
+    );
+    const idEmp = rep?.id_Empregador || null;
+    if (!idEmp) throw new Error('Defina o empregador do REP antes de vincular todos');
+    const [pessoas] = await this.pool.query(
+      `SELECT id_pessoa FROM pessoas
+        WHERE id_Empregador = ? AND ExcluidoDefinitivo = 0`,
+      [idEmp]
+    );
+    for (const p of pessoas) {
+      await this.pool.query(
+        `INSERT INTO equip_pessoa (id_Pessoa, id_Equipamento, UltimoEnvio)
+         VALUES (?, ?, ?)
+         ON DUPLICATE KEY UPDATE id_Pessoa = id_Pessoa`,
+        [p.id_pessoa, Number(idEquipamento), enviado ? new Date() : null]
+      );
+    }
+    return { vinculados: pessoas.length, id_Empregador: idEmp };
+  }
+
   // Importa/atualiza um funcionario vindo da memoria do REP (por PIS/CPF).
   // Traz o cadastro completo do aparelho (codigo, matricula, rfid, barras,
   // senha, admin), nao so o nome. A senha vazia no REP NAO apaga a senha que

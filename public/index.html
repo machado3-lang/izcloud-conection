@@ -1144,12 +1144,15 @@ async function loadReps() {
         const acaoImportar = modo === 'rep_empurra'
           ? '<span class="muted" title="O canal iDCloud ja importa empresa/funcionarios na conexao do REP">canal automático</span>'
           : `<button class="btn-ghost" type="button" data-import="${r.id_Equipamento}" title="Le empresa/funcionarios do iDClass por IP/porta.">Importar</button>`;
+        const acaoVincularTodos = r.Empregador
+          ? `<button class="btn-ghost" type="button" data-vincular-todos="${r.id_Equipamento}" title="Vincula todos os funcionarios do empregador a este REP (marca como ja enviados)">Vincular todos</button>`
+          : '';
         return `<tr><td>${r.id_Equipamento}</td><td><b>${r.Nome || '-'}</b>
           <div class="muted" style="font-size:.72rem">série ${r.Serial || '-'}</div></td>
           <td>${r.IpAddress || '-'}:${r.Porta ?? '-'}</td><td>${r.REPType ? `<span class="pill c">${r.REPType}</span>` : '-'}</td><td>${modoPill}</td><td>${r.qtdePessoas ?? '-'}</td><td>${r.qtdeDigitais ?? '-'}</td>
           <td><select class="form-input" data-rep-empregador="${r.id_Equipamento}">${opcoesEmp}</select>
             ${r.EmpregadorDoc ? `<div class="muted" style="font-size:.72rem">${r.EmpregadorDoc}</div>` : ''}</td>
-          <td>${acaoImportar}</td></tr>`;
+          <td>${acaoVincularTodos} ${acaoImportar}</td></tr>`;
       }).join('') + '</tbody></table></div>';
     box.querySelectorAll('select[data-rep-empregador]').forEach((s) => {
       s.onchange = async () => {
@@ -1163,6 +1166,21 @@ async function loadReps() {
         } catch (e) {
           toast(e.message, 'error');
           s.disabled = false;
+        }
+      };
+    });
+    box.querySelectorAll('button[data-vincular-todos]').forEach((b) => {
+      b.onclick = async () => {
+        b.disabled = true; b.textContent = 'Vinculando...';
+        try {
+          const r = await api('/api/reps/' + b.dataset.vincularTodos + '/vincular-todos', {
+            method: 'POST', body: JSON.stringify({}),
+          });
+          toast('Vinculados ' + (r.vinculados || 0) + ' funcionario(s) ao REP.', 'success');
+          await loadReps(); await carregarVinculo();
+        } catch (e) {
+          toast(e.message, 'error');
+          b.disabled = false; b.textContent = 'Vincular todos';
         }
       };
     });

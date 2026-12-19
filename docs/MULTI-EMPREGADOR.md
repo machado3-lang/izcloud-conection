@@ -159,4 +159,32 @@ tenants ativos. Para o tenant atual:
 
 - adiciona as colunas/índice;
 - preenche `pessoas.id_Empregador` a partir do REP vinculado;
+- **tenant com um único empregador:** funcionários e REPs sem empregador herdam
+  esse empregador (recupera o caso em que os vínculos `equip_pessoa` foram
+  perdidos antes da migração);
 - não altera `UltimoEnvio` (o primeiro envio pode mandar todos uma vez).
+
+## 9. Recuperar vínculos perdidos
+
+Se os funcionários aparecerem com “Empregador (sem)” e “REPs: nenhum”:
+
+1. Confirme que o empregador existe na aba **Empregadores** (para tenant com um
+   único empregador, o boot preenche `pessoas.id_Empregador` e
+   `equipamentos.id_Empregador`).
+2. Na aba **REPs**, clique em **Vincular todos** na linha do REP. Isso cria os
+   vínculos `equip_pessoa` de todos os funcionários do empregador e marca
+   `UltimoEnvio = NOW()` (eles já estavam no REP; não reenvia).
+3. Para funcionários novos, use o vínculo individual na aba **Funcionários** +
+   **Enviar vinculados** (no `nuvem_puxa`), que deixa `UltimoEnvio = NULL` para
+   enviar.
+
+> `POST /api/reps/:id/vincular-todos` faz o mesmo pela API.
+
+## 10. Nota sobre a contagem de NSR do REP
+
+O `get_system_information` do REP devolve `last_nsr` (todos os registros, ex.:
+38549) e `cuts` (contador de cortes). O AFD tipo 3 só contém as marcações: no
+caso real de 19/12/2026, o AFD tinha 37.925 batidas e a última tipo 3 era
+38537, enquanto `last_nsr` era 38549 — os NSRs restantes são registros que não
+são batida. Use o AFD/`rep_coletas.ultimo_nsr` (tipo 3) como cursor, não o
+`last_nsr` bruto do equipamento.
