@@ -192,6 +192,7 @@ No iZCloud, cadastre o REP:
 | REP mostra "Falha de Conexão" | firewall do VPS/provedor na 443; serviço `izcloud-relay` ativo |
 | `openssl s_client` conecta mas fecha | canal da Railway inativo (cert/key, `IDCLOUD_PORTA`) |
 | Relay log mostra conexão, mas não coleta | serial não cadastrado no tenant; `IDCLOUD_AUTOACEITE`; logs da Railway |
+| Railway: `login timeout` mas o REP mostra "IDCLOUD CONECTADO" | o REP leva 3-4 s para aceitar o primeiro comando; o canal atrasa 5 s (`IDCLOUD_FIRST_DELAY_MS=5000`). Se ainda falhar, aumente para 8000-10000 |
 | Coleta funciona e para | IP do VPS mudou? (deve ser estático); processo caiu? `systemctl status` |
 | AFD não aparece | armazenamento `data/afd` efêmero na Railway; anexe volume ou use `IZCLOUD_AFD_DIR` |
 

@@ -248,14 +248,17 @@ export class SessaoRep {
       const timer = setTimeout(() => { this.pendente = null; rej(new Error(`${comando}: timeout`)); }, ms);
       timer.unref?.();
       this.pendente = { res, rej, timer };
-      // O REP precisa de um instante depois do handshake antes de aceitar o
-      // primeiro comando: mandando na hora ele ignora e a resposta nunca vem.
       const escrever = () => {
         if (this.pendente?.timer !== timer) return;   // ja expirou/cancelou
         try { this.socket.write(Buffer.concat([req, b])); }
         catch (e) { this.pendente = null; clearTimeout(timer); rej(e); }
       };
-      if (this.primeira) { this.primeira = false; setTimeout(escrever, 500); }
+      // O REP precisa de alguns segundos depois do handshake antes de aceitar
+      // o primeiro comando: mandando na hora ele ignora e a resposta nunca vem.
+      // Medido em 19/12/2026: o REP mostra "IDCLOUD CONECTADO" com 3-4 s e o
+      // login enviado em 500 ms voltava timeout. Padrao 5 s, ajustavel por env.
+      const primeiroMs = Math.max(Number(process.env.IDCLOUD_FIRST_DELAY_MS || 5000), 0);
+      if (this.primeira) { this.primeira = false; setTimeout(escrever, primeiroMs); }
       else escrever();
     });
   }
