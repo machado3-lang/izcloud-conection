@@ -679,7 +679,8 @@ app.post('/api/reps/probe', async (req, res) => {
 
 app.post('/api/reps', async (req, res) => {
   try {
-    const { id_Equipamento, Serial, serial, Nome, IpAddress, Porta, Passcode, REPType, ModoConexao, id_Empregador } = req.body;
+    const { id_Equipamento, Serial, serial, Nome, IpAddress, Porta, Passcode, REPType, ModoConexao, id_Empregador, TipoEquipamento, tipoEquipamento } = req.body;
+    const tipoEquip = (tipoEquipamento || TipoEquipamento) === 'idclass_facial' ? 'idclass_facial' : 'idclass';
     // No contrato iDCloud o REP se reconhece lendo `equipamentos` e casando
     // id_Equipamento com a propria identidade. Logo o id tem que ser o que o
     // APARELHO reportou no get_about (nSerie), nunca um numero escolhido na tela.
@@ -694,14 +695,15 @@ app.post('/api/reps', async (req, res) => {
     const client = new IdCloudClient(req.db);
     await client.pool.query(
       `INSERT INTO equipamentos
-       (id_Equipamento, Serial, Nome, IpAddress, Porta, Passcode, REPType, ModoConexao, id_Empregador, DataAtualizacao)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())
+       (id_Equipamento, Serial, Nome, IpAddress, Porta, Passcode, REPType, ModoConexao, id_Empregador, TipoEquipamento, DataAtualizacao)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())
        ON DUPLICATE KEY UPDATE Serial=VALUES(Serial), Nome=VALUES(Nome), IpAddress=VALUES(IpAddress),
          Porta=VALUES(Porta), Passcode=VALUES(Passcode), REPType=VALUES(REPType), ModoConexao=VALUES(ModoConexao),
-         id_Empregador=COALESCE(VALUES(id_Empregador), id_Empregador)`,
-      [id, serialTexto || String(id), Nome, IpAddress, Porta, Passcode, REPType, ModoConexao || 'nuvem_puxa', id_Empregador || null]
+         id_Empregador=COALESCE(VALUES(id_Empregador), id_Empregador),
+         TipoEquipamento=VALUES(TipoEquipamento)`,
+      [id, serialTexto || String(id), Nome, IpAddress, Porta, Passcode, REPType, ModoConexao || 'nuvem_puxa', id_Empregador || null, tipoEquip]
     );
-    res.json({ ok: true, id_Equipamento: id, serial: serialTexto || String(id) });
+    res.json({ ok: true, id_Equipamento: id, serial: serialTexto || String(id), TipoEquipamento: tipoEquip });
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
@@ -1355,8 +1357,14 @@ app.get('/api/afd/arquivos/:id/download', async (req, res) => {
 // O push publico (por token) esta definido ANTES do authTenant. Estas rotas
 // exigem o login do cliente (JWT ou Basic + X-Client-DB).
 app.get('/api/idface/dispositivos', async (req, res) => {
-  try { res.json(await idface.listarDispositivos(req.db)); }
-  catch (e) { res.status(502).json({ error: e.message }); }
+  try {
+    const rows = await idface.listarDispositivos(req.db);
+    const raiz = `${basePublica(req)}/api/idface/${req.tenant.schema}`;
+    res.json(rows.map((d) => {
+      const base = `${raiz}/${d.token}`;
+      return { ...d, push_base: base, push_url: `${base}/push` };
+    }));
+  } catch (e) { res.status(502).json({ error: e.message }); }
 });
 
 app.post('/api/idface/dispositivos', async (req, res) => {
@@ -1365,7 +1373,10 @@ app.post('/api/idface/dispositivos', async (req, res) => {
     _cacheTokenPush.clear();
     const base = `${basePublica(req)}/api/idface/${req.tenant.schema}/${disp.token}`;
     res.status(201).json({ ...disp, push_base: base, push_url: `${base}/push` });
-  } catch (e) { res.status(502).json({ error: e.message }); }
+  } catch (e) {
+    const validacao = /Informe|ja cadastrado|invalido/i.test(String(e.message));
+    res.status(validacao ? 400 : 502).json({ error: e.message });
+  }
 });
 
 app.put('/api/idface/dispositivos/:id', async (req, res) => {

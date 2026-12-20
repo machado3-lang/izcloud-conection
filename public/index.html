@@ -357,30 +357,62 @@ select.form-input option { background: var(--bg-secondary); color: var(--text-pr
           <div id="r_list" style="margin-top:10px;"></div>
         </div>
         <div class="glass-card" style="margin-top:1.5rem;">
-          <h3><span id="h-cad"></span> Cadastrar REP manualmente (canal iDCloud)</h3>
-          <p class="muted" style="margin-bottom:12px;">Para um REP remoto (atrás de NAT), informe o número de série e cadastre. O próprio REP conecta no canal iDCloud e se apresenta pelo serial.</p>
-          <div class="row">
-            <div style="flex:2;"><label class="fld">Número de série (o id do equipamento)</label><input id="c_serial" class="form-input" placeholder="número de série do REP" /></div>
-            <div><label class="fld">Nome</label><input id="c_nome" class="form-input" /></div>
-            <div><label class="fld">IpAddress</label><input id="c_ip" class="form-input" /></div>
-            <div><label class="fld">Porta</label><input id="c_porta" class="form-input" value="443" title="Padrão 443; alguns firmwares usam 5432" /></div>
-          </div>
-          <div class="row">
-            <div><label class="fld">Passcode (senha de comunicação)</label><input id="c_pass" type="password" class="form-input" /></div>
-            <div><label class="fld">REPType (portaria)</label><select id="c_tipo" class="form-input"><option value="1510">1510</option><option value="595">595 (PIS/1510)</option><option value="671">671</option></select></div>
-            <div><label class="fld">Modo de conexão</label>
-              <select id="c_modo" class="form-input">
-                <option value="nuvem_puxa">nuvem_puxa (iZCloud puxa do REP)</option>
-                <option value="rep_empurra">rep_empurra (REP empurra p/ nuvem)</option>
+          <h3><span id="h-cad"></span> Cadastrar REP / equipamento manualmente</h3>
+          <p class="muted" style="margin-bottom:12px;">Escolha o tipo de equipamento. Para iDClass/iDClass Facial, o próprio equipamento conecta no canal iDCloud e se apresenta pelo serial. Para iDFace, geramos o token e o Endereço do Servidor para colar direto no browser do equipamento (Modo iDCloud Personalizado).</p>
+          <div class="row" style="align-items:flex-end;">
+            <div style="flex:0 0 300px;">
+              <label class="fld">Tipo de equipamento</label>
+              <select id="c_tp_equip" class="form-input">
+                <option value="idclass">iDClass (REP-C / canal iDCloud)</option>
+                <option value="idclass_facial">iDClass Facial (REP-C / canal iDCloud)</option>
+                <option value="idface">iDFace (modo ponto / push)</option>
               </select>
             </div>
           </div>
-          <div class="row">
-            <div style="flex:1;"><label class="fld">Empregador</label>
-              <select id="c_empregador" class="form-input"><option value="0">— sem empregador —</option></select>
+          <div id="c_bloco_idclass">
+            <div class="row">
+              <div style="flex:2;"><label class="fld">Número de série (o id do equipamento)</label><input id="c_serial" class="form-input" placeholder="número de série do REP" /></div>
+              <div><label class="fld">Nome</label><input id="c_nome" class="form-input" /></div>
+              <div><label class="fld">IpAddress</label><input id="c_ip" class="form-input" /></div>
+              <div><label class="fld">Porta</label><input id="c_porta" class="form-input" value="443" title="Padrão 443; alguns firmwares usam 5432" /></div>
+            </div>
+            <div class="row">
+              <div><label class="fld">Passcode (senha de comunicação)</label><input id="c_pass" type="password" class="form-input" /></div>
+              <div><label class="fld">REPType (portaria)</label><select id="c_tipo" class="form-input"><option value="1510">1510</option><option value="595">595 (PIS/1510)</option><option value="671">671</option></select></div>
+              <div><label class="fld">Modo de conexão</label>
+                <select id="c_modo" class="form-input">
+                  <option value="nuvem_puxa">nuvem_puxa (iZCloud puxa do REP)</option>
+                  <option value="rep_empurra">rep_empurra (REP empurra p/ nuvem)</option>
+                </select>
+              </div>
+            </div>
+            <div class="row">
+              <div style="flex:1;"><label class="fld">Empregador</label>
+                <select id="c_empregador" class="form-input"><option value="0">— sem empregador —</option></select>
+              </div>
             </div>
           </div>
+          <div id="c_bloco_idface" style="display:none;">
+            <div class="row">
+              <div style="flex:1.5;"><label class="fld">Número de série do iDFace</label><input id="cf_serial" class="form-input" placeholder="0M0610/004FC8" /></div>
+              <div><label class="fld">Device ID</label><input id="cf_device_id" class="form-input" placeholder="4409423879491528" inputmode="numeric" /></div>
+              <div><label class="fld">Código iDCloud (opcional)</label><input id="cf_code" class="form-input" placeholder="73075630" /></div>
+            </div>
+            <div class="row">
+              <div style="flex:1.5;"><label class="fld">Nome</label><input id="cf_nome" class="form-input" placeholder="iDFace Recepção" /></div>
+              <div><label class="fld">Formato/portaria</label><select id="cf_formato" class="form-input"><option value="671">671 (CPF)</option><option value="595">595 (PIS)</option></select></div>
+              <div><label class="fld">Período sugerido do push (s)</label><input id="cf_periodo" type="number" class="form-input" value="10" min="5" title="Sugestão para colar no iDFace: 10 no teste, 60 ou 300 em produção" /></div>
+            </div>
+            <p class="muted" style="margin-top:8px;font-size:.8rem;">O iDFace envia <code>deviceId</code> no poll; o token gerado aqui autentica o aparelho. O endereço gerado é a base — o firmware acrescenta <code>/push</code> e <code>/result</code>.</p>
+          </div>
           <button class="btn-primary" id="c_save" style="margin-top:14px;">Cadastrar</button>
+          <div id="c_result"></div>
+        </div>
+        <div class="glass-card" style="margin-top:1.5rem;">
+          <h3><span id="h-idface"></span> iDFace cadastrados (push)</h3>
+          <p class="muted" style="margin-bottom:10px;">Copie o <b>Endereço do Servidor</b> e cole no browser do iDFace em <b>iDCloud → Modo iDCloud Personalizado</b>. O campo já contém o schema e o token do aparelho; o firmware acrescenta <code>/push</code> e <code>/result</code>.</p>
+          <button class="btn-ghost" id="f_refresh">Atualizar</button>
+          <div id="f_list" style="margin-top:10px;"></div>
         </div>
         <div class="glass-card" style="margin-top:1.5rem;">
           <h3><span id="h-probe"></span> Sondar REP (opcional, só na rede do servidor)</h3>
@@ -619,6 +651,7 @@ function mountIcons() {
     'ni-reps': ['server', 18], 'ni-empregadores': ['list', 18], 'ni-pessoas': ['users', 18], 'ni-afd': ['clock', 18],
     'ni-usuarios': ['user', 18], 'ni-admin': ['shield', 18], 'ni-out': ['logout', 18],
     'h-probe': ['radio', 16], 'h-cad': ['save', 16], 'h-list': ['list', 16], 'h-empregadores': ['list', 16],
+    'h-idface': ['server', 16],
     'h-vinc': ['users', 16], 'h-add': ['user', 16],
     'h-sync': ['refresh', 16], 'h-exp': ['download', 16], 'h-import': ['upload', 16], 'h-user': ['user', 16],
     'h-sync2': ['refresh', 16],
@@ -1152,6 +1185,101 @@ $('pn_periodo').onchange = carregarPainel;
 
 // ---------- REPs ----------
 let SERIAL_SONDADO = '';
+
+function aplicarTipoEquipamentoManual() {
+  const tipo = $('c_tp_equip')?.value || 'idclass';
+  const idface = tipo === 'idface';
+  $('c_bloco_idclass').style.display = idface ? 'none' : 'block';
+  $('c_bloco_idface').style.display = idface ? 'block' : 'none';
+  $('c_save').textContent = idface ? 'Cadastrar iDFace e gerar push' : 'Cadastrar REP';
+  if (idface) $('c_result').innerHTML = '';
+}
+$('c_tp_equip').onchange = aplicarTipoEquipamentoManual;
+
+async function copiarTexto(txt) {
+  try {
+    if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(txt);
+    else {
+      const ta = document.createElement('textarea');
+      ta.value = txt; document.body.appendChild(ta); ta.select();
+      document.execCommand('copy'); ta.remove();
+    }
+    toast('Endereço copiado.', 'success');
+  } catch (e) { toast('Não foi possível copiar: ' + e.message, 'error'); }
+}
+
+function mostrarResultadoIdface(r, periodo) {
+  const url = r.push_base || '';
+  const box = $('c_result');
+  box.innerHTML = `<div class="msg ok" style="margin-top:14px;">
+    <b>iDFace cadastrado.</b> Token gerado e pronto para colar no equipamento.
+    <label class="fld" style="color:inherit;margin-top:10px;">Endereço do Servidor (colar no iDFace)</label>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <input id="cf_url_out" class="form-input" readonly value="${escHtml(url)}" style="flex:1;min-width:240px;" />
+      <button class="btn-primary" id="cf_copy" type="button">Copiar endereço</button>
+    </div>
+    <div class="kv" style="margin-top:10px;line-height:1.6;">
+      <b>No browser do iDFace:</b> iDCloud → <b>Modo iDCloud Personalizado</b><br/>
+      1) <b>Endereço do Servidor:</b> cole o endereço acima<br/>
+      2) <b>Período (s):</b> <b>${escHtml(String(periodo))}</b> (10 no teste; 60 ou 300 em produção)<br/>
+      3) Salvar. O primeiro poll aparece em <b>Último contato</b> na lista abaixo.
+    </div>
+    <div class="kv" style="margin-top:8px;word-break:break-all;">
+      Token: <code>${escHtml(r.token || '')}</code><br/>
+      deviceId: <code>${escHtml(String(r.device_id || ''))}</code><br/>
+      Push completo: <code>${escHtml(r.push_url || '')}</code>
+    </div>
+  </div>`;
+  box.querySelector('#cf_copy').onclick = () => copiarTexto(url);
+}
+
+async function loadIdface() {
+  const box = $('f_list');
+  if (!box) return;
+  if (!temEmpresa()) { box.innerHTML = '<p class="muted">Selecione uma empresa.</p>'; return; }
+  box.innerHTML = 'carregando…';
+  try {
+    const rows = await api('/api/idface/dispositivos');
+    if (!rows.length) { box.innerHTML = '<p class="muted">Nenhum iDFace cadastrado.</p>'; return; }
+    box.innerHTML = '<div class="data-table-container"><table class="data-table"><thead><tr><th>ID</th><th>Nome / Serial</th><th>Device ID</th><th>Endereço do Servidor (push)</th><th>Último contato</th><th>Última sync</th><th>Usuários</th><th>Faces</th><th>Fila</th><th>Ações</th></tr></thead><tbody>' +
+      rows.map((d) => {
+        const url = d.push_base || '';
+        const contato = d.ultimo_contato ? new Date(d.ultimo_contato).toLocaleString('pt-BR') : 'nunca';
+        const sync = d.ultima_sync ? new Date(d.ultima_sync).toLocaleString('pt-BR') : '-';
+        const fila = `${d.pendentes ?? 0} pend. / ${d.entregues ?? 0} ent.`;
+        const erro = d.ultimo_erro ? `<div class="muted" style="font-size:.72rem;color:var(--warning)">${escHtml(d.ultimo_erro)}</div>` : '';
+        return `<tr><td>${d.id}</td>
+          <td><b>${escHtml(d.nome || '-')}</b><div class="muted" style="font-size:.72rem">série ${escHtml(d.serial || '-')} · ${escHtml(d.portaria || '671')}</div></td>
+          <td>${escHtml(String(d.device_id || '-'))}</td>
+          <td><code style="font-size:.72rem;word-break:break-all;">${escHtml(url)}</code>
+            <div style="margin-top:4px;"><button class="btn-ghost" type="button" data-copy-idface="${d.id}" title="Copiar Endereço do Servidor">Copiar</button></div></td>
+          <td>${escHtml(contato)}${erro}</td><td>${escHtml(sync)}</td>
+          <td>${d.usuarios ?? 0}</td><td>${d.faces ?? 0}</td><td>${escHtml(fila)}</td>
+          <td><button class="btn-ghost" type="button" data-sync-idface="${d.id}" title="Enfileirar ciclo de sincronização no próximo poll">Sincronizar</button></td></tr>`;
+      }).join('') + '</tbody></table></div>';
+    box.querySelectorAll('button[data-copy-idface]').forEach((b) => {
+      b.onclick = () => {
+        const d = rows.find((x) => Number(x.id) === Number(b.dataset.copyIdface));
+        if (d) copiarTexto(d.push_base || '');
+      };
+    });
+    box.querySelectorAll('button[data-sync-idface]').forEach((b) => {
+      b.onclick = async () => {
+        b.disabled = true; b.textContent = 'Enviando...';
+        try {
+          const r = await api('/api/idface/dispositivos/' + b.dataset.syncIdface + '/sincronizar', {
+            method: 'POST', body: JSON.stringify({}),
+          });
+          toast(r.aviso || 'Sincronização enfileirada.', 'success');
+          await loadIdface();
+        } catch (e) { toast(e.message, 'error'); b.disabled = false; b.textContent = 'Sincronizar'; }
+      };
+    });
+  } catch (e) { box.innerHTML = '<div class="msg err">' + escHtml(e.message) + '</div>'; }
+}
+$('f_refresh').onclick = loadIdface;
+aplicarTipoEquipamentoManual();
+
 $('p_probe').onclick = async () => {
   const out = $('p_probe_out'); out.innerHTML = '';
   if (!temEmpresa()) { setMsg(out, false, 'Selecione uma empresa primeiro.'); return; }
@@ -1167,23 +1295,46 @@ $('p_probe').onclick = async () => {
     $('c_nome').value = (r.modelo || 'REP') + (r.serial ? ' ' + r.serial : '');
     $('c_ip').value = $('p_ip').value; $('c_porta').value = $('p_porta').value; $('c_pass').value = $('p_pass').value;
     if (r.portaria) $('c_tipo').value = r.portaria;
-    $('p_cadastro').style.display = 'block';
+    $('c_tp_equip').value = r.isFacial ? 'idclass_facial' : 'idclass';
+    aplicarTipoEquipamentoManual();
+    const pc = $('p_cadastro'); if (pc) pc.style.display = 'block';
   } catch (e) { setMsg(out, false, e.message); }
 };
 $('c_save').onclick = async () => {
   try {
+    const tipoEquip = $('c_tp_equip').value || 'idclass';
+    if (tipoEquip === 'idface') {
+      const serial = $('cf_serial').value.trim();
+      const deviceId = $('cf_device_id').value.replace(/\D/g, '');
+      if (!serial) { toast('Informe o número de série do iDFace.', 'error'); return; }
+      if (!deviceId) { toast('Informe o device ID do iDFace.', 'error'); return; }
+      const nome = $('cf_nome').value.trim() || ('iDFace ' + serial);
+      const periodo = Number($('cf_periodo').value) || 10;
+      const r = await api('/api/idface/dispositivos', {
+        method: 'POST',
+        body: JSON.stringify({
+          nome, serial, deviceId, portaria: $('cf_formato').value,
+          idcloudCode: $('cf_code').value.trim() || undefined,
+        }),
+      });
+      mostrarResultadoIdface(r, periodo);
+      toast('iDFace cadastrado e push gerado.', 'success');
+      await loadIdface();
+      return;
+    }
     // O serial pode vir do Sondar (quando o REP e' alcancavel) ou ser digitado
     // manualmente. O cadastro na nuvem nao pode exigir alcancar o REP: ele fica
     // atras do NAT do cliente e quem inicia a conexao e' ele (canal iDCloud).
     const serial = ($('c_serial').value || SERIAL_SONDADO || '').trim();
     if (!serial) { toast('Informe o número de série do REP (ou use o Sondar).', 'error'); return; }
-    const r = await api('/api/reps', { method: 'POST', body: JSON.stringify({ serial, Nome: $('c_nome').value, IpAddress: $('c_ip').value, Porta: Number($('c_porta').value), Passcode: $('c_pass').value, REPType: $('c_tipo').value, ModoConexao: $('c_modo').value, id_Empregador: Number($('c_empregador').value) || null }) });
+    const r = await api('/api/reps', { method: 'POST', body: JSON.stringify({ serial, Nome: $('c_nome').value, IpAddress: $('c_ip').value, Porta: Number($('c_porta').value), Passcode: $('c_pass').value, REPType: $('c_tipo').value, ModoConexao: $('c_modo').value, id_Empregador: Number($('c_empregador').value) || null, TipoEquipamento: tipoEquip }) });
     toast('REP cadastrado com o id ' + r.id_Equipamento + '.', 'success');
     await loadReps(); await loadEmpregadores(); await carregarVinculo();
   } catch (e) { toast(e.message, 'error'); }
 };
 async function loadReps() {
   const box = $('r_list'); box.innerHTML = 'carregando…';
+  loadIdface();
   if (!temEmpresa()) { box.innerHTML = '<p class="muted">Selecione uma empresa.</p>'; return; }
   try {
     const rows = await api('/api/reps');
@@ -1209,7 +1360,9 @@ async function loadReps() {
         const usuariosCell = r.usuarios_rep
           ? `${r.usuarios_rep}<div class="muted" style="font-size:.72rem">${r.usuarios_validos} válidos · ${r.usuarios_ignorados} ignorados</div>`
           : `${r.qtdePessoas ?? '-'}`;
-        return `<tr><td>${r.id_Equipamento}</td><td><b>${r.Nome || '-'}</b>
+        const tipoPill = r.TipoEquipamento === 'idclass_facial'
+          ? ' <span class="pill am" title="iDClass Facial">Facial</span>' : '';
+        return `<tr><td>${r.id_Equipamento}</td><td><b>${r.Nome || '-'}</b>${tipoPill}
           <div class="muted" style="font-size:.72rem">série ${r.Serial || '-'}</div></td>
           <td>${r.IpAddress || '-'}:${r.Porta ?? '-'}</td><td>${r.REPType ? `<span class="pill c">${r.REPType}</span>` : '-'}</td><td>${modoPill}</td>
           <td>${usuariosCell}</td><td>${r.pessoas_cloud ?? '-'}</td><td>${r.qtdeDigitais ?? '-'}</td>

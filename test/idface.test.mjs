@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   parseAfdIdface, parseAccessLogs, parseUsuarios, montarComando, processarResultado,
   parseImageInfo, parseUserImages, sanitizarRespostaAuditoria,
-  enfileirarCicloSync, agendarSyncAutomatica,
+  enfileirarCicloSync, agendarSyncAutomatica, criarDispositivo,
 } from '../idface.js';
 
 const afd595 = [
@@ -297,6 +297,37 @@ console.log('14) ciclo automatico: ordem e AFD incremental por NSR');
 
   const auto = await agendarSyncAutomatica(pool, disp);
   assert.ok(Array.isArray(auto));
+}
+
+console.log('15) cadastro de iDFace exige serial/deviceId e gera token de 48 chars');
+{
+  let inserido = null;
+  const pool = {
+    query: async (sql, params = []) => {
+      if (/SELECT \* FROM idface_dispositivos\s+WHERE ativo = 1/.test(sql)) return [[]];
+      if (/INSERT INTO idface_dispositivos/.test(sql)) {
+        inserido = {
+          token: params[0], device_id: params[1], serial: params[2],
+          idcloud_code: params[3], nome: params[4], portaria: params[6],
+        };
+        return [{ insertId: 7 }];
+      }
+      if (/SELECT \* FROM idface_dispositivos WHERE id = \?/.test(sql)) {
+        return [[{ id: 7, ...inserido }]];
+      }
+      return [{ insertId: 1 }];
+    },
+  };
+  await assert.rejects(() => criarDispositivo(pool, { serial: '', deviceId: '123' }), /numero de serie/i);
+  await assert.rejects(() => criarDispositivo(pool, { serial: '0M0610/004FC8', deviceId: '' }), /device ID/i);
+  const d = await criarDispositivo(pool, {
+    nome: 'iDFace Teste', serial: '0M0610/004FC8', deviceId: '4409423879491528',
+    portaria: '671', idcloudCode: '73075630',
+  });
+  assert.equal(d.token.length, 48);
+  assert.equal(d.device_id, '4409423879491528');
+  assert.equal(d.idcloud_code, '73075630');
+  assert.equal(d.portaria, '671');
 }
 
 console.log('\nRESULTADO: TODOS OS TESTES DO IDFACE PASSARAM');

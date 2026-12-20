@@ -24,14 +24,22 @@ usada no reconhecimento facial), para o sistema de pontos consumir.
 
 ## 2. Configuração do push no iDFace
 
-1. Criar o dispositivo no iZCloud (`POST /api/idface/dispositivos`), que
-   devolve `push_base`:
+1. Criar o dispositivo no iZCloud pela tela **REPs → Cadastrar REP / equipamento
+   manualmente → Tipo: iDFace (modo ponto / push)**: informe o número de série e
+   o Device ID. O iZCloud gera o token e mostra o **Endereço do Servidor**
+   (`push_base`), com botão **Copiar endereço**. Também é possível criar pela
+   API `POST /api/idface/dispositivos`:
 
    ```text
    https://SEU_HOST/api/idface/<schema>/<token>
    ```
 
-2. No iDFace (ou pelo script `config_idface_push.mjs`), gravar
+   No browser do iDFace: **iDCloud → Modo iDCloud Personalizado** → cole o
+   Endereço do Servidor; ajuste **Período (s)** (10 no teste; 60/300 em
+   produção) e salve. O Código iDCloud e o número de série já aparecem no
+   próprio equipamento.
+
+2. Alternativamente, pelo script `config_idface_push.mjs`, gravar
    `push_server.push_remote_address` com esse **base** (sem `/push`):
 
    ```bash

@@ -238,17 +238,40 @@ export function montarComando(row) {
 
 // ---------- Persistencia (pool do tenant) ----------
 
+export async function buscarDispositivoPorSerialOuDeviceId(pool, { serial = null, deviceId = null } = {}) {
+  const s = String(serial || '').trim();
+  const d = deviceId != null ? String(deviceId).replace(/\D/g, '') : '';
+  if (!s && !d) return null;
+  const [rows] = await pool.query(
+    `SELECT * FROM idface_dispositivos
+      WHERE ativo = 1 AND (serial = ? OR device_id = ?) LIMIT 1`,
+    [s || null, d || null]
+  );
+  return rows[0] || null;
+}
+
 export async function criarDispositivo(pool, {
   nome, idEquipamento = null, portaria = '671', deviceId = null, serial = null,
-  syncAuto = 1, syncIntervalo = SYNC_INTERVALO_PADRAO,
+  idcloudCode = null, idcloud_code = null, syncAuto = 1, syncIntervalo = SYNC_INTERVALO_PADRAO,
 } = {}) {
+  const serialLimpo = String(serial || '').trim();
+  const deviceLimpo = deviceId != null ? String(deviceId).replace(/\D/g, '') : '';
+  if (!serialLimpo) throw new Error('Informe o numero de serie do iDFace');
+  if (!deviceLimpo) throw new Error('Informe o device ID do iDFace');
+  if (serialLimpo.length > 32 || deviceLimpo.length > 20) throw new Error('serial ou device ID invalido');
+  const existente = await buscarDispositivoPorSerialOuDeviceId(pool, { serial: serialLimpo, deviceId: deviceLimpo });
+  if (existente) {
+    throw new Error(`iDFace ja cadastrado (id ${existente.id}). Use o Endereco do Servidor ja gerado na lista.`);
+  }
   const token = novoToken();
+  const portariaNormalizada = String(portaria) === '595' ? '595' : '671';
   const [res] = await pool.query(
     `INSERT INTO idface_dispositivos
-      (token, device_id, serial, nome, id_Equipamento, portaria, ativo,
+      (token, device_id, serial, idcloud_code, nome, id_Equipamento, portaria, ativo,
        sync_auto, sync_intervalo, criado_em)
-     VALUES (?,?,?,?,?,?,1,?,?,NOW())`,
-    [token, deviceId, serial, nome || 'iDFace', idEquipamento, portaria,
+     VALUES (?,?,?,?,?,?,?,1,?,?,NOW())`,
+    [token, deviceLimpo, serialLimpo, idcloudCode || idcloud_code || null,
+      nome || ('iDFace ' + serialLimpo), idEquipamento, portariaNormalizada,
       syncAuto ? 1 : 0, Number(syncIntervalo) || SYNC_INTERVALO_PADRAO]
   );
   const [rows] = await pool.query('SELECT * FROM idface_dispositivos WHERE id = ?', [res.insertId]);

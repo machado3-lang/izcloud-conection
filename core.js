@@ -520,6 +520,7 @@ export async function aplicarMigracoesTenant(schema) {
     ['pessoas', 'DataAtualizacao', 'DATETIME'],
     ['equip_pessoa', 'UltimoEnvio', 'DATETIME'],
     ['empregadores', 'DataAtualizacao', 'DATETIME'],
+    ['equipamentos', 'TipoEquipamento', "VARCHAR(20) DEFAULT 'idclass'"],
     ['idface_dispositivos', 'sync_auto', 'BIT DEFAULT 1'],
     ['idface_dispositivos', 'sync_intervalo', 'INT DEFAULT 300'],
     ['idface_dispositivos', 'ultima_sync', 'DATETIME'],

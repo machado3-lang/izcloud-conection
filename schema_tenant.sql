@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS equipamentos (
   Porta INT,
   Passcode VARCHAR(100),
   REPType CHAR(4),            -- '1510' ou '671' (auto-detectado ou manual)
+  TipoEquipamento VARCHAR(20) DEFAULT 'idclass', -- idclass | idclass_facial | idface
   EmpresaEnviadaEm DATETIME,  -- ultima vez que o empregador foi gravado no REP
   ModoConexao ENUM('nuvem_puxa','rep_empurra') DEFAULT 'nuvem_puxa',
         -- nuvem_puxa: iZCloud PUXA do REP (FCGI IP-direto, poller 60s)
