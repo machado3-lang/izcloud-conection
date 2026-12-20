@@ -67,6 +67,24 @@ push_url : https://SEU_HOST/api/idface/tenant_0001/TOKEN/push
 
 ## 4. Configurar o push no iDFace
 
+### 4.1 Pela tela do iZCloud (para iDFace novo)
+
+1. Abra **REPs → Cadastrar REP / equipamento manualmente**.
+2. Em **Tipo de equipamento**, escolha **iDFace (modo ponto / push)**.
+3. Informe o **Número de série** e o **Device ID** (e o Código iDCloud, se
+   quiser guardar; Nome/Período são opcionais).
+4. Clique em **Cadastrar iDFace e gerar push**.
+5. Copie o **Endereço do Servidor** exibido (já contém schema + token) e cole
+   no browser do iDFace em **iDCloud → Modo iDCloud Personalizado**, com o
+   período desejado (10s no teste). Salve.
+6. O aparelho aparece em **iDFace cadastrados (push)**; use **Copiar** ou
+   **Sincronizar** ali mesmo.
+
+> A tela **Cadastrar REP / equipamento manualmente** também permite escolher
+> **iDClass** ou **iDClass Facial** (ambos pelo canal iDCloud, como antes).
+
+### 4.2 Pelo script (alternativa)
+
 No PC que está na mesma rede do equipamento:
 
 ```bash
