@@ -1112,23 +1112,37 @@ function nomeArquivoAfd(serial, data = new Date()) {
 // Export por periodo (baixavel pelo cliente ou por sistema externo)
 app.post('/api/afd/export', async (req, res) => {
   try {
-    const { idEquipamento, dataInicio, dataFim, serial, formato } = req.body;
+    const { idEquipamento, dataInicio, dataFim, serial, formato } = req.body || {};
+    let idEq = Number(idEquipamento || 0);
+    let rep = {};
+    if (idEq) {
+      const [reps] = await req.db.query(
+        'SELECT id_Equipamento, Serial, REPType FROM equipamentos WHERE id_Equipamento = ?', [idEq]
+      );
+      rep = reps[0] || {};
+    } else if (serial) {
+      // Tambem aceita apenas o serial (o sistema externo pode nao conhecer o id interno).
+      const [reps] = await req.db.query(
+        'SELECT id_Equipamento, Serial, REPType FROM equipamentos WHERE Serial = ? OR id_Equipamento = ? LIMIT 1',
+        [String(serial), Number(serial) || 0]
+      );
+      if (reps[0]) { idEq = Number(reps[0].id_Equipamento); rep = reps[0]; }
+    }
+    if (!idEq) throw new Error('Informe o REP (id_Equipamento ou serial).');
     const client = new IdCloudClient(req.db);
-    const rows = await client.lerAfd({ idEquipamento, dataInicio, dataFim });
-    const [reps] = await req.db.query(
-      'SELECT Serial, REPType FROM equipamentos WHERE id_Equipamento = ?', [Number(idEquipamento)]
-    );
-    const rep = reps[0] || {};
-    const empregador = await empregadorDoTenant(req, idEquipamento);
+    const rows = await client.lerAfd({ idEquipamento: idEq, dataInicio, dataFim });
+    const empregador = await empregadorDoTenant(req, idEq);
+    const formatoFinal = String(formato || rep.REPType || '1510');
+    const serialFinal = String(serial || rep.Serial || idEq);
     const { texto, total } = gerarPorPeriodo({
       linhasCruas: rows.map(r => r.Dado).filter(Boolean),
-      serial: serial || rep.Serial || String(idEquipamento || ''),
-      dataInicio, dataFim, formato: formato || rep.REPType || '1510', empregador,
+      serial: serialFinal,
+      dataInicio, dataFim, formato: formatoFinal, empregador,
     });
     res.setHeader('Content-Type', 'text/plain; charset=iso-8859-1');
-    res.setHeader('Content-Disposition', `attachment; filename="${nomeArquivoAfd(serial || rep.Serial || idEquipamento)}"`);
+    res.setHeader('Content-Disposition', `attachment; filename="${nomeArquivoAfd(serialFinal)}"`);
     res.send(texto);
-  } catch (e) { res.status(502).json({ error: e.message }); }
+  } catch (e) { res.status(e.message && /Informe o REP/.test(e.message) ? 400 : 502).json({ error: e.message }); }
 });
 
 // Fetch para sistemas externos (ex.: Secullum): sincroniza e devolve as novas marcacoes

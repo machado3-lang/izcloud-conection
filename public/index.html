@@ -489,14 +489,18 @@ select.form-input option { background: var(--bg-secondary); color: var(--text-pr
         </div>
         <div class="glass-card" style="margin-top:1.5rem;">
           <h3><span id="h-exp"></span> Exportar AFD por período (download)</h3>
+          <p class="muted" style="margin-bottom:12px;">Escolha o <b>empregador</b> e o <b>REP</b>. O <b>formato</b> (portaria) e o <b>serial</b> vêm do cadastro do REP; o arquivo é baixado como <code>AFD&lt;serial&gt;&lt;AAAAMMDD&gt;&lt;HHMM&gt;.txt</code>.</p>
           <div class="row">
-            <div><label class="fld">id_Equipamento</label><input id="e_eqp" type="number" class="form-input" placeholder="1" /></div>
+            <div style="flex:1.3;"><label class="fld">Empregador</label><select id="e_empregador" class="form-input"><option value="0">— Selecione o empregador —</option></select></div>
+            <div style="flex:1.3;"><label class="fld">REP</label><select id="e_eqp" class="form-input"><option value="0">— Selecione o REP —</option></select></div>
             <div><label class="fld">Data início</label><input id="e_ini" type="date" class="form-input" /></div>
             <div><label class="fld">Data fim</label><input id="e_fim" type="date" class="form-input" /></div>
-            <div><label class="fld">Formato</label><select id="e_formato" class="form-input"><option value="1510">1510 (PIS)</option><option value="595">595 (PIS/1510)</option><option value="671">671 (CPF)</option></select></div>
-            <div><label class="fld">Serial (opcional)</label><input id="e_serial" class="form-input" placeholder="00014003750029470" /></div>
           </div>
-          <button class="btn-primary" id="e_exp" style="margin-top:14px;">Exportar</button>
+          <div class="row" style="align-items:flex-end;">
+            <div><label class="fld">Formato (do REP)</label><select id="e_formato" class="form-input" disabled title="Definido no cadastro do REP"><option value="1510">1510 (PIS)</option><option value="595">595 (PIS/1510)</option><option value="671">671 (CPF)</option></select></div>
+            <div><label class="fld">Serial (do REP)</label><input id="e_serial" class="form-input" readonly placeholder="definido pelo REP" /></div>
+            <div><button class="btn-primary" id="e_exp">Exportar</button></div>
+          </div>
         </div>
         <div class="glass-card" style="margin-top:1.5rem;">
           <h3><span id="h-import"></span> Importar arquivo AFD (iDClass ou iDFace)</h3>
@@ -903,6 +907,7 @@ function showPane(name) {
   document.querySelectorAll('section[data-pane]').forEach(s => s.classList.toggle('hidden', s.dataset.pane !== name));
   const t = TITLES[name];
   if (t) { $('page-title').textContent = t[0]; $('page-subtitle').textContent = t[1]; }
+  if (name === 'afd') carregarExportAfd();
 }
 document.querySelectorAll('.nav-item[data-pane]').forEach(b => b.onclick = () => showPane(b.dataset.pane));
 
@@ -1563,14 +1568,74 @@ $('a_sync').onclick = async () => {
   try { const r = await api('/api/afd/sync', { method: 'POST', body: JSON.stringify({ rep: { ip: $('a_ip').value, porta: Number($('a_porta').value), usuario: $('a_user').value, senha: $('a_pass').value }, idEquipamento: Number($('a_eqp').value), mode: $('a_mode').value }) }); toast('Sincronizado ✔ ' + JSON.stringify(r), 'success'); }
   catch (e) { toast(e.message, 'error'); }
 };
+// Exportação de AFD: empregador -> REP (formato e serial automáticos do cadastro).
+let E_EXPORT_REPS = [];
+async function carregarExportAfd() {
+  if (!temEmpresa()) return;
+  try {
+    const [emps, reps] = await Promise.all([api('/api/empregadores'), api('/api/reps')]);
+    E_EMPREGADORES = emps || [];
+    E_EXPORT_REPS = reps || [];
+    const empSel = $('e_empregador');
+    const keepEmp = empSel.value;
+    empSel.innerHTML = '<option value="0">— Selecione o empregador —</option>' +
+      E_EMPREGADORES.map(x => `<option value="${x.id_Empregador}">${escHtml(x.RazaoSocial || x.CNPJ_CPF || ('Empregador ' + x.id_Empregador))}</option>`).join('');
+    empSel.value = keepEmp && E_EMPREGADORES.some(e => String(e.id_Empregador) === String(keepEmp)) ? keepEmp : '0';
+    atualizarRepsExport();
+  } catch (e) {
+    $('e_eqp').innerHTML = '<option value="0">— erro ao carregar REPs —</option>';
+  }
+}
+function atualizarRepsExport(keepRep) {
+  const emp = Number($('e_empregador').value || 0);
+  const sel = $('e_eqp');
+  const reps = E_EXPORT_REPS.filter(r => !emp || Number(r.id_Empregador) === emp);
+  if (emp && !reps.length) {
+    sel.innerHTML = '<option value="0">— nenhum REP deste empregador —</option>';
+  } else {
+    const rotulo = emp ? '— Selecione o REP —' : '— Selecione o empregador acima —';
+    sel.innerHTML = `<option value="0">${rotulo}</option>` + reps.map(r =>
+      `<option value="${r.id_Equipamento}" data-serial="${escHtml(r.Serial || r.id_Equipamento)}" data-tipo="${escHtml(r.REPType || '1510')}">${escHtml((r.Nome || 'REP') + ' · série ' + (r.Serial || r.id_Equipamento))}</option>`
+    ).join('');
+  }
+  if (keepRep && reps.some(r => Number(r.id_Equipamento) === Number(keepRep))) sel.value = String(keepRep);
+  else if (reps.length === 1) sel.value = String(reps[0].id_Equipamento);
+  aplicarRepExport();
+}
+function aplicarRepExport() {
+  const id = Number($('e_eqp').value || 0);
+  const rep = E_EXPORT_REPS.find(r => Number(r.id_Equipamento) === id);
+  if (rep) {
+    const formato = String(rep.REPType || '1510');
+    if (![...$('e_formato').options].some(o => o.value === formato)) {
+      const o = document.createElement('option'); o.value = formato; o.textContent = formato;
+      $('e_formato').appendChild(o);
+    }
+    $('e_formato').value = formato;
+    $('e_serial').value = rep.Serial || String(rep.id_Equipamento);
+  } else {
+    $('e_formato').value = '1510';
+    $('e_serial').value = '';
+  }
+}
+$('e_empregador').onchange = () => atualizarRepsExport();
+$('e_eqp').onchange = aplicarRepExport;
 $('e_exp').onclick = async () => {
   try {
-    const res = await fetch(API + '/api/afd/export', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ idEquipamento: Number($('e_eqp').value || 0), dataInicio: $('e_ini').value || undefined, dataFim: $('e_fim').value || undefined, serial: $('e_serial').value || undefined, formato: $('e_formato').value }) });
+    const idEquipamento = Number($('e_eqp').value || 0);
+    if (!idEquipamento) throw new Error('Selecione o empregador e o REP.');
+    const dataInicio = $('e_ini').value || undefined;
+    const dataFim = $('e_fim').value || undefined;
+    if (dataInicio && dataFim && dataInicio > dataFim) throw new Error('A data fim deve ser maior ou igual à data início.');
+    const rep = E_EXPORT_REPS.find(r => Number(r.id_Equipamento) === idEquipamento);
+    const formato = rep?.REPType || $('e_formato').value;
+    const serial = rep?.Serial || $('e_serial').value || String(idEquipamento);
+    const res = await fetch(API + '/api/afd/export', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ idEquipamento, dataInicio, dataFim, serial, formato }) });
     if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d.error || ('HTTP ' + res.status)); }
     const blob = await res.blob();
     const fn = (res.headers.get('content-disposition') || '').match(/filename="([^"]+)"/);
     const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = fn ? fn[1] : 'AFD.txt'; a.click(); URL.revokeObjectURL(url);
-    toast('Download iniciado.', 'success');
+    toast('Download iniciado' + (fn ? ': ' + fn[1] : '.'), 'success');
   } catch (e) { toast(e.message, 'error'); }
 };
 $('i_import').onclick = async () => {
