@@ -1103,6 +1103,12 @@ app.post('/api/afd/sync', async (req, res) => {
   } catch (e) { res.status(502).json({ error: e.message }); }
 });
 
+function nomeArquivoAfd(serial, data = new Date()) {
+  const p2 = (n) => String(n).padStart(2, '0');
+  const s = String(serial || '').replace(/[^A-Za-z0-9]/g, '') || 'semserial';
+  return `AFD${s}${data.getFullYear()}${p2(data.getMonth() + 1)}${p2(data.getDate())}${p2(data.getHours())}${p2(data.getMinutes())}.txt`;
+}
+
 // Export por periodo (baixavel pelo cliente ou por sistema externo)
 app.post('/api/afd/export', async (req, res) => {
   try {
@@ -1120,7 +1126,7 @@ app.post('/api/afd/export', async (req, res) => {
       dataInicio, dataFim, formato: formato || rep.REPType || '1510', empregador,
     });
     res.setHeader('Content-Type', 'text/plain; charset=iso-8859-1');
-    res.setHeader('Content-Disposition', `attachment; filename="AFD_${idEquipamento}_${dataInicio || ''}_${dataFim || ''}.txt"`);
+    res.setHeader('Content-Disposition', `attachment; filename="${nomeArquivoAfd(serial || rep.Serial || idEquipamento)}"`);
     res.send(texto);
   } catch (e) { res.status(502).json({ error: e.message }); }
 });
@@ -1314,7 +1320,7 @@ app.get('/api/afd/arquivos/:id/download', async (req, res) => {
     if (!row) return res.status(404).json({ error: 'arquivo nao encontrado' });
     if (row.conteudo == null) return res.status(410).json({ error: row.erro || 'arquivo indisponivel' });
     res.setHeader('Content-Type', 'text/plain; charset=iso-8859-1');
-    res.setHeader('Content-Disposition', `attachment; filename="${row.nome || 'AFD'}.txt"`);
+    res.setHeader('Content-Disposition', `attachment; filename="${nomeArquivoAfd(row.serial || row.id_Equipamento || row.id_dispositivo)}"`);
     res.send(row.conteudo);
   } catch (e) { res.status(502).json({ error: e.message }); }
 });
