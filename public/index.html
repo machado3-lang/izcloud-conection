@@ -459,10 +459,10 @@ select.form-input option { background: var(--bg-secondary); color: var(--text-pr
       <section data-pane="afd" class="hidden fade-in">
         <div class="glass-card">
           <h3><span id="h-exp"></span> Exportar AFD por período (download)</h3>
-          <p class="muted" style="margin-bottom:12px;">Escolha o <b>empregador</b> e o <b>REP</b>. O <b>formato</b> (portaria) e o <b>serial</b> vêm do cadastro do REP; o arquivo é baixado como <code>AFD&lt;serial&gt;&lt;AAAAMMDD&gt;&lt;HHMM&gt;.txt</code>.</p>
+          <p class="muted" style="margin-bottom:12px;">Escolha o <b>empregador</b> e o <b>equipamento</b> (REP iDClass ou iDFace) vinculado a ele. O <b>formato</b> e o <b>serial</b> vêm do cadastro; o arquivo é baixado como <code>AFD&lt;serial&gt;&lt;AAAAMMDD&gt;&lt;HHMM&gt;.txt</code>. Para iDFace é usado o AFD bruto salvo pelo push.</p>
           <div class="row">
             <div style="flex:1.3;"><label class="fld">Empregador</label><select id="e_empregador" class="form-input"><option value="0">— Selecione o empregador —</option></select></div>
-            <div style="flex:1.3;"><label class="fld">REP</label><select id="e_eqp" class="form-input"><option value="0">— Selecione o REP —</option></select></div>
+            <div style="flex:1.3;"><label class="fld">Equipamento (REP / iDFace)</label><select id="e_eqp" class="form-input"><option value="0">— Selecione o empregador acima —</option></select></div>
             <div><label class="fld">Data início</label><input id="e_ini" type="date" class="form-input" /></div>
             <div><label class="fld">Data fim</label><input id="e_fim" type="date" class="form-input" /></div>
           </div>
@@ -551,6 +551,64 @@ select.form-input option { background: var(--bg-secondary); color: var(--text-pr
   </div>
 </div>
 
+<!-- Modal: editar iDFace -->
+<div id="idfaceEditModal" class="modal-overlay hidden">
+  <div class="glass-card" style="width:100%;max-width:640px;max-height:90vh;overflow:auto;padding:1.5rem;">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;">
+      <h3 style="margin:0;">Editar iDFace</h3>
+      <button id="ef_x" type="button" style="background:none;border:none;color:var(--text-muted);cursor:pointer;font-size:1.2rem;">✕</button>
+    </div>
+    <input type="hidden" id="ef_id" />
+    <div class="row">
+      <div style="flex:1.5;"><label class="fld">Nome</label><input id="ef_nome" class="form-input" /></div>
+      <div><label class="fld">Número de série</label><input id="ef_serial" class="form-input" /></div>
+      <div><label class="fld">Device ID</label><input id="ef_device_id" class="form-input" inputmode="numeric" /></div>
+    </div>
+    <div class="row">
+      <div><label class="fld">Código iDCloud (opcional)</label><input id="ef_code" class="form-input" /></div>
+      <div><label class="fld">Formato/portaria</label><select id="ef_formato" class="form-input"><option value="671">671 (CPF)</option><option value="595">595 (PIS)</option></select></div>
+      <div style="flex:1.5;"><label class="fld">Empregador</label><select id="ef_empregador" class="form-input"><option value="0">— sem empregador —</option></select></div>
+    </div>
+    <div id="ef_msg" style="margin-top:10px;"></div>
+    <div style="display:flex;gap:.75rem;justify-content:flex-end;margin-top:1rem;">
+      <button class="btn-ghost" id="ef_cancel" type="button">Cancelar</button>
+      <button class="btn-primary" id="ef_save" type="button">Salvar alterações</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal: editar REP iDClass -->
+<div id="repEditModal" class="modal-overlay hidden">
+  <div class="glass-card" style="width:100%;max-width:680px;max-height:90vh;overflow:auto;padding:1.5rem;">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;">
+      <h3 style="margin:0;">Editar REP</h3>
+      <button id="er_x" type="button" style="background:none;border:none;color:var(--text-muted);cursor:pointer;font-size:1.2rem;">✕</button>
+    </div>
+    <input type="hidden" id="er_id" />
+    <p id="er_idinfo" class="muted" style="margin:.4rem 0 0;font-size:.82rem;"></p>
+    <div class="row">
+      <div style="flex:1.4;"><label class="fld">Nome</label><input id="er_nome" class="form-input" /></div>
+      <div style="flex:1.2;"><label class="fld">Número de série (id do equipamento)</label><input id="er_serial" class="form-input" /></div>
+      <div><label class="fld">Tipo de equipamento</label><select id="er_tp_equip" class="form-input"><option value="idclass">iDClass</option><option value="idclass_facial">iDClass Facial</option></select></div>
+    </div>
+    <div class="row">
+      <div><label class="fld">IpAddress</label><input id="er_ip" class="form-input" /></div>
+      <div><label class="fld">Porta</label><input id="er_porta" class="form-input" /></div>
+      <div><label class="fld">Passcode</label><input id="er_pass" type="password" class="form-input" placeholder="deixe em branco para manter" /></div>
+    </div>
+    <div class="row">
+      <div><label class="fld">REPType (portaria)</label><select id="er_tipo" class="form-input"><option value="1510">1510</option><option value="595">595 (PIS/1510)</option><option value="671">671</option></select></div>
+      <div><label class="fld">Modo de conexão</label><select id="er_modo" class="form-input"><option value="nuvem_puxa">nuvem_puxa</option><option value="rep_empurra">rep_empurra</option></select></div>
+      <div style="flex:1.4;"><label class="fld">Empregador</label><select id="er_empregador" class="form-input"><option value="0">— sem empregador —</option></select></div>
+    </div>
+    <div id="er_msg" style="margin-top:10px;"></div>
+    <div style="display:flex;gap:.75rem;justify-content:flex-end;margin-top:1rem;">
+      <button class="btn-ghost" id="er_cancel" type="button">Cancelar</button>
+      <button class="btn-primary" id="er_save" type="button">Salvar alterações</button>
+    </div>
+  </div>
+</div>
+
 <!-- Modal: novo empregador e vincular -->
 <div id="novoEmpModal" class="modal-overlay hidden">
   <div class="glass-card" style="width:100%;max-width:560px;">
@@ -573,13 +631,13 @@ select.form-input option { background: var(--bg-secondary); color: var(--text-pr
   </div>
 </div>
 
-<!-- Modal: excluir iDFace definitivamente -->
+<!-- Modal: excluir equipamento definitivamente -->
 <div id="delIdfaceModal" class="modal-overlay hidden">
   <div class="glass-card" style="width:100%;max-width:560px;">
-    <h3 style="color:var(--danger);">Excluir iDFace definitivamente</h3>
+    <h3 id="del_equip_title" style="color:var(--danger);">Excluir equipamento definitivamente</h3>
     <div class="msg err" style="margin-top:0;">
       <b>Atenção:</b> todas as marcações de ponto, usuários, fotos/faces, vínculos, comandos e arquivos AFD
-      vinculados a este iDFace serão <b>perdidos permanentemente</b>. Esta ação não pode ser desfeita.
+      vinculados a este equipamento serão <b>perdidos permanentemente</b>. Esta ação não pode ser desfeita.
     </div>
     <p id="del_if_title" class="muted" style="margin-top:6px;"></p>
     <p class="muted" style="margin-top:6px;">Se o aparelho só está sem uso ou foi substituído, prefira <b>Inativar</b>:
@@ -588,7 +646,7 @@ select.form-input option { background: var(--bg-secondary); color: var(--text-pr
     <input id="del_if_senha" type="password" class="form-input" autocomplete="current-password" />
     <label style="display:flex;gap:.5rem;align-items:flex-start;margin-top:12px;font-size:.85rem;">
       <input type="checkbox" id="del_if_conf" style="margin-top:3px;" />
-      <span>Entendi que todas as marcações de ponto vinculadas a este iDFace serão excluídas.</span>
+      <span>Entendi que todas as marcações de ponto vinculadas a este equipamento serão excluídas.</span>
     </label>
     <div id="del_if_msg" style="margin-top:10px;"></div>
     <div style="display:flex;gap:.75rem;justify-content:flex-end;margin-top:1rem;">
@@ -1285,6 +1343,7 @@ $('pn_periodo').onchange = carregarPainel;
 
 // ---------- REPs ----------
 let SERIAL_SONDADO = '';
+let REPS_ATUAIS = [];
 
 function aplicarTipoEquipamentoManual() {
   const tipo = $('c_tp_equip')?.value || 'idclass';
@@ -1432,13 +1491,31 @@ async function loadIdface() {
       const fila = `${d.pendentes ?? 0} pend. / ${d.entregues ?? 0} ent.`;
       const erro = d.ultimo_erro ? `<div class="muted" style="font-size:.72rem;color:var(--warning)">${escHtml(d.ultimo_erro)}</div>` : '';
       const statusPill = ativo ? '<span class="pill g">ativo</span>' : '<span class="pill am">inativo</span>';
+      if (!ativo) {
+        // Inativo: oculta os dados e deixa só identificacao + reativar/excluir.
+        return `<div style="border:1px solid var(--glass-border);border-radius:var(--radius-md);padding:1rem;margin-top:.75rem;background:rgba(255,255,255,0.02);">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;flex-wrap:wrap;">
+            <div>
+              <div style="font-weight:700;font-size:1.05rem;">${escHtml(d.nome || '-')} ${statusPill}
+                <span class="muted" style="font-weight:400;font-size:.8rem;">#${d.id}</span></div>
+              <div class="muted" style="font-size:.8rem;margin-top:.2rem;">
+                Serial ${escHtml(d.serial || '-')} · device ID ${escHtml(String(d.device_id || '-'))}
+              </div>
+            </div>
+            <div style="display:flex;gap:.5rem;flex-wrap:wrap;">
+              <button class="btn-ghost" type="button" data-reativar-idface="${d.id}" title="Volta a aceitar o push deste aparelho">Reativar</button>
+              <button class="btn-ghost" type="button" data-excluir-idface="${d.id}" title="Excluir definitivamente com senha" style="color:var(--danger);">Excluir…</button>
+            </div>
+          </div>
+        </div>`;
+      }
       const opcoesEmp = opcoesEmpregadorHtml(d.id_Empregador || 0);
       const acoes = [
-        ativo ? `<button class="btn-ghost" type="button" data-sync-idface="${d.id}" title="Enfileirar ciclo de sincronização no próximo poll">Sincronizar</button>` : '',
-        ativo ? `<button class="btn-ghost" type="button" data-inativar-idface="${d.id}" title="Para o push e preserva o histórico">Inativar</button>`
-          : `<button class="btn-ghost" type="button" data-reativar-idface="${d.id}" title="Volta a aceitar o push deste aparelho">Reativar</button>`,
+        `<button class="btn-ghost" type="button" data-editar-idface="${d.id}" title="Editar nome, serial, device ID, empregador">Editar</button>`,
+        `<button class="btn-ghost" type="button" data-sync-idface="${d.id}" title="Enfileirar ciclo de sincronização no próximo poll">Sincronizar</button>`,
+        `<button class="btn-ghost" type="button" data-inativar-idface="${d.id}" title="Para o push e preserva o histórico">Inativar</button>`,
         `<button class="btn-ghost" type="button" data-excluir-idface="${d.id}" title="Excluir definitivamente com senha" style="color:var(--danger);">Excluir…</button>`,
-      ].filter(Boolean).join(' ');
+      ].join(' ');
       return `<div style="border:1px solid var(--glass-border);border-radius:var(--radius-md);padding:1rem;margin-top:.75rem;background:rgba(255,255,255,0.02);">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;flex-wrap:wrap;">
           <div>
@@ -1557,6 +1634,12 @@ async function loadIdface() {
         } catch (e) { toast(e.message, 'error'); b.disabled = false; b.textContent = 'Reativar'; }
       };
     });
+    box.querySelectorAll('button[data-editar-idface]').forEach((b) => {
+      b.onclick = () => {
+        const d = rows.find((x) => Number(x.id) === Number(b.dataset.editarIdface));
+        if (d) abrirEditarIdface(d);
+      };
+    });
     box.querySelectorAll('button[data-excluir-idface]').forEach((b) => {
       b.onclick = () => {
         const d = rows.find((x) => Number(x.id) === Number(b.dataset.excluirIdface));
@@ -1567,36 +1650,91 @@ async function loadIdface() {
 }
 $('f_refresh').onclick = loadIdface;
 
-// ---------- Excluir iDFace definitivamente (senha + confirmação) ----------
-let DEL_IDFACE_ID = 0;
-function abrirExcluirIdface(d) {
-  DEL_IDFACE_ID = Number(d.id);
-  $('del_if_title').textContent = `iDFace #${d.id} — ${d.nome || '-'} (serial ${d.serial || '-'})`;
+// ---------- Editar iDFace ----------
+function abrirEditarIdface(d) {
+  $('ef_id').value = d.id;
+  $('ef_nome').value = d.nome || '';
+  $('ef_serial').value = d.serial || '';
+  $('ef_device_id').value = d.device_id || '';
+  $('ef_code').value = d.idcloud_code || '';
+  $('ef_formato').value = String(d.portaria || '671') === '595' ? '595' : '671';
+  $('ef_empregador').innerHTML = '<option value="0">— sem empregador —</option>' +
+    (E_EMPREGADORES || []).map((e) => `<option value="${e.id_Empregador}">${escHtml(e.RazaoSocial || e.CNPJ_CPF || ('Empregador ' + e.id_Empregador))}</option>`).join('');
+  $('ef_empregador').value = String(Number(d.id_Empregador) || 0);
+  $('ef_msg').innerHTML = '';
+  $('idfaceEditModal').classList.remove('hidden');
+  $('ef_nome').focus();
+}
+$('ef_x').onclick = () => $('idfaceEditModal').classList.add('hidden');
+$('ef_cancel').onclick = () => $('idfaceEditModal').classList.add('hidden');
+$('ef_save').onclick = async () => {
+  const msg = $('ef_msg'); msg.innerHTML = '';
+  const id = Number($('ef_id').value);
+  const serial = $('ef_serial').value.trim();
+  const deviceId = $('ef_device_id').value.replace(/\D/g, '');
+  if (!serial) { setMsg(msg, false, 'Informe o número de série.'); return; }
+  if (!deviceId) { setMsg(msg, false, 'Informe o device ID.'); return; }
+  const btn = $('ef_save'); btn.disabled = true; btn.textContent = 'Salvando...';
+  try {
+    await api('/api/idface/dispositivos/' + id, {
+      method: 'PUT',
+      body: JSON.stringify({
+        nome: $('ef_nome').value.trim(), serial, device_id: deviceId,
+        idcloud_code: $('ef_code').value.trim() || null,
+        portaria: $('ef_formato').value,
+        id_Empregador: Number($('ef_empregador').value) || null,
+      }),
+    });
+    $('idfaceEditModal').classList.add('hidden');
+    toast('iDFace atualizado.', 'success');
+    await loadIdface(); await loadEmpregadores();
+  } catch (e) { setMsg(msg, false, e.message); }
+  finally { btn.disabled = false; btn.textContent = 'Salvar alterações'; }
+};
+
+// ---------- Excluir equipamento definitivamente (senha + confirmação) ----------
+let DEL_ALVO = null;
+function abrirExcluirEquipamento(tipo, d) {
+  DEL_ALVO = { tipo, id: Number(tipo === 'idface' ? d.id : d.id_Equipamento) };
+  $('del_equip_title').textContent = tipo === 'idface' ? 'Excluir iDFace definitivamente' : 'Excluir REP definitivamente';
+  $('del_if_title').textContent = tipo === 'idface'
+    ? `iDFace #${d.id} — ${d.nome || '-'} (serial ${d.serial || '-'})`
+    : `REP #${d.id_Equipamento} — ${d.Nome || '-'} (serial ${d.Serial || '-'})`;
   $('del_if_senha').value = '';
   $('del_if_conf').checked = false;
   $('del_if_msg').innerHTML = '';
   $('delIdfaceModal').classList.remove('hidden');
   $('del_if_senha').focus();
 }
-$('del_if_cancel').onclick = () => { $('delIdfaceModal').classList.add('hidden'); DEL_IDFACE_ID = 0; };
+function abrirExcluirIdface(d) { abrirExcluirEquipamento('idface', d); }
+function abrirExcluirRep(d) { abrirExcluirEquipamento('rep', d); }
+$('del_if_cancel').onclick = () => { $('delIdfaceModal').classList.add('hidden'); DEL_ALVO = null; };
 $('del_if_ok').onclick = async () => {
   const msg = $('del_if_msg');
   msg.innerHTML = '';
-  if (!DEL_IDFACE_ID) return;
+  const alvo = DEL_ALVO;
+  if (!alvo) return;
   if (!$('del_if_conf').checked) { setMsg(msg, false, 'Marque a confirmação de que as marcações serão perdidas.'); return; }
   const senha = $('del_if_senha').value;
   if (!senha) { setMsg(msg, false, 'Informe a senha para confirmar a exclusão.'); return; }
   const btn = $('del_if_ok');
   btn.disabled = true; btn.textContent = 'Excluindo...';
   try {
-    const r = await api(`/api/idface/dispositivos/${DEL_IDFACE_ID}/excluir`, {
-      method: 'POST', body: JSON.stringify({ senha, confirmar: true }),
-    });
+    const url = alvo.tipo === 'idface'
+      ? `/api/idface/dispositivos/${alvo.id}/excluir`
+      : `/api/reps/${alvo.id}/excluir`;
+    const r = await api(url, { method: 'POST', body: JSON.stringify({ senha, confirmar: true }) });
     $('delIdfaceModal').classList.add('hidden');
-    DEL_IDFACE_ID = 0;
+    DEL_ALVO = null;
     const m = r.removidos || {};
-    toast(`iDFace excluído definitivamente. Marcacoes removidas: ${m.idface_marcacoes ?? 0}, usuarios: ${m.idface_usuarios ?? 0}.`, 'success', 6000);
-    await loadIdface(); await loadEmpregadores();
+    if (alvo.tipo === 'idface') {
+      toast(`iDFace excluído definitivamente. Marcacoes removidas: ${m.idface_marcacoes ?? 0}, usuarios: ${m.idface_usuarios ?? 0}.`, 'success', 6000);
+      await loadIdface();
+    } else {
+      toast(`REP excluído definitivamente. Marcacoes removidas: ${m.afd ?? 0}, vinculos: ${m.equip_pessoa ?? 0}.`, 'success', 6000);
+      await loadReps(); await carregarVinculo(); await carregarPainel();
+    }
+    await loadEmpregadores();
   } catch (e) {
     setMsg(msg, false, e.message);
   } finally { btn.disabled = false; btn.textContent = 'Excluir definitivamente'; }
@@ -1666,6 +1804,7 @@ async function loadReps() {
   if (!temEmpresa()) { box.innerHTML = '<p class="muted">Selecione uma empresa.</p>'; return; }
   try {
     const rows = await api('/api/reps');
+    REPS_ATUAIS = rows || [];
     let emps = [];
     try { emps = await api('/api/empregadores'); } catch { emps = []; }
     E_EMPREGADORES = emps || [];
@@ -1673,6 +1812,15 @@ async function loadReps() {
     box.innerHTML = '<p class="muted" style="margin-bottom:8px;">Cada REP pertence a um <b>empregador</b>. <b>Usuários no REP</b> é o total lido do equipamento (inclui os de PIS/CPF curto, que não viram funcionários); <b>Funcionários</b> é o total no iZCloud. Use <b>Funcionários</b> para escolher quem fica vinculado a este REP.</p>' +
       '<div class="data-table-container"><table class="data-table"><thead><tr><th>ID</th><th>Nome</th><th>IP:Porta</th><th>Tipo</th><th>Modo</th><th>Usuários no REP</th><th>Funcionários</th><th>Digitais</th><th>Empregador</th><th>Ações</th></tr></thead><tbody>' +
       rows.map(r => {
+        const ativo = Number(r.ativo ?? 1) === 1;
+        if (!ativo) {
+          return `<tr><td>${r.id_Equipamento}</td>
+            <td><b>${r.Nome || '-'}</b> <span class="pill am">inativo</span>
+              <div class="muted" style="font-size:.72rem">série ${r.Serial || '-'}</div></td>
+            <td colspan="7" class="muted">Equipamento inativado — dados ocultos. Reative para voltar a usar ou exclua definitivamente.</td>
+            <td><button class="btn-ghost" type="button" data-reativar-rep="${r.id_Equipamento}">Reativar</button>
+              <button class="btn-ghost" type="button" data-excluir-rep="${r.id_Equipamento}" style="color:var(--danger);">Excluir…</button></td></tr>`;
+        }
         const modo = r.ModoConexao || 'nuvem_puxa';
         const modoPill = modo === 'rep_empurra' ? '<span class="pill am">rep_empurra</span>' : '<span class="pill c">nuvem_puxa</span>';
         const opcoesEmp = opcoesEmpregadorHtml(r.id_Empregador || 0);
@@ -1695,7 +1843,9 @@ async function loadReps() {
           <td>${usuariosCell}</td><td>${r.pessoas_cloud ?? '-'}</td><td>${r.qtdeDigitais ?? '-'}</td>
           <td><select class="form-input" data-rep-empregador="${r.id_Equipamento}" data-atual="${Number(r.id_Empregador) || 0}">${opcoesEmp}</select>
             ${r.EmpregadorDoc ? `<div class="muted" style="font-size:.72rem">${r.EmpregadorDoc}</div>` : ''}</td>
-          <td>${acaoUsuarios} ${acaoFuncionarios} ${acaoEnviarEmpresa} ${acaoImportar}</td></tr>`;
+          <td><button class="btn-ghost" type="button" data-editar-rep="${r.id_Equipamento}" title="Editar nome, IP, porta, portaria, modo e empregador">Editar</button>
+            <button class="btn-ghost" type="button" data-inativar-rep="${r.id_Equipamento}" title="Para o sync e preserva o historico">Inativar</button>
+            ${acaoUsuarios} ${acaoFuncionarios} ${acaoEnviarEmpresa} ${acaoImportar}</td></tr>`;
       }).join('') + '</tbody></table></div>';
     box.querySelectorAll('select[data-rep-empregador]').forEach((s) => {
       s.onchange = async () => {
@@ -1725,6 +1875,41 @@ async function loadReps() {
           s.disabled = false;
           s.value = anterior;
         }
+      };
+    });
+    box.querySelectorAll('button[data-editar-rep]').forEach((b) => {
+      b.onclick = () => {
+        const r = REPS_ATUAIS.find((x) => Number(x.id_Equipamento) === Number(b.dataset.editarRep));
+        if (r) abrirEditarRep(r);
+      };
+    });
+    box.querySelectorAll('button[data-inativar-rep]').forEach((b) => {
+      b.onclick = async () => {
+        const r = REPS_ATUAIS.find((x) => Number(x.id_Equipamento) === Number(b.dataset.inativarRep));
+        if (!r) return;
+        if (!confirm(`Inativar o REP "${r.Nome || r.id_Equipamento}"?\n\nO equipamento para de sincronizar, mas todas as marcações e cadastros são preservados. Você pode reativar depois.`)) return;
+        b.disabled = true; b.textContent = 'Inativando...';
+        try {
+          await api('/api/reps/' + r.id_Equipamento + '/inativar', { method: 'POST', body: JSON.stringify({}) });
+          toast('REP inativado.', 'success');
+          await loadReps(); await carregarPainel();
+        } catch (e) { toast(e.message, 'error'); b.disabled = false; b.textContent = 'Inativar'; }
+      };
+    });
+    box.querySelectorAll('button[data-reativar-rep]').forEach((b) => {
+      b.onclick = async () => {
+        b.disabled = true; b.textContent = 'Reativando...';
+        try {
+          await api('/api/reps/' + b.dataset.reativarRep + '/reativar', { method: 'POST', body: JSON.stringify({}) });
+          toast('REP reativado.', 'success');
+          await loadReps(); await carregarPainel();
+        } catch (e) { toast(e.message, 'error'); b.disabled = false; b.textContent = 'Reativar'; }
+      };
+    });
+    box.querySelectorAll('button[data-excluir-rep]').forEach((b) => {
+      b.onclick = () => {
+        const r = REPS_ATUAIS.find((x) => Number(x.id_Equipamento) === Number(b.dataset.excluirRep));
+        if (r) abrirExcluirRep(r);
       };
     });
     box.querySelectorAll('button[data-funcionarios]').forEach((b) => {
@@ -1766,6 +1951,53 @@ async function loadReps() {
   } catch (e) { box.innerHTML = '<div class="msg err">' + e.message + '</div>'; }
 }
 $('r_refresh').onclick = loadReps;
+
+// ---------- Editar REP iDClass ----------
+function abrirEditarRep(r) {
+  $('er_id').value = r.id_Equipamento;
+  $('er_nome').value = r.Nome || '';
+  $('er_serial').value = r.Serial || String(r.id_Equipamento);
+  $('er_tp_equip').value = r.TipoEquipamento === 'idclass_facial' ? 'idclass_facial' : 'idclass';
+  $('er_ip').value = r.IpAddress || '';
+  $('er_porta').value = r.Porta ?? 443;
+  $('er_pass').value = '';
+  $('er_tipo').value = String(r.REPType || '1510');
+  $('er_modo').value = r.ModoConexao === 'rep_empurra' ? 'rep_empurra' : 'nuvem_puxa';
+  $('er_empregador').innerHTML = '<option value="0">— sem empregador —</option>' +
+    (E_EMPREGADORES || []).map((e) => `<option value="${e.id_Empregador}">${escHtml(e.RazaoSocial || e.CNPJ_CPF || ('Empregador ' + e.id_Empregador))}</option>`).join('');
+  $('er_empregador').value = String(Number(r.id_Empregador) || 0);
+  $('er_idinfo').textContent = `ID atual: ${r.id_Equipamento}. Se alterar o número de série, o id do equipamento e os vínculos/marcações vinculadas também são atualizados.`;
+  $('er_msg').innerHTML = '';
+  $('repEditModal').classList.remove('hidden');
+  $('er_nome').focus();
+}
+$('er_x').onclick = () => $('repEditModal').classList.add('hidden');
+$('er_cancel').onclick = () => $('repEditModal').classList.add('hidden');
+$('er_save').onclick = async () => {
+  const msg = $('er_msg'); msg.innerHTML = '';
+  const id = Number($('er_id').value);
+  const serial = $('er_serial').value.trim();
+  if (!serial) { setMsg(msg, false, 'Informe o número de série.'); return; }
+  const body = {
+    Nome: $('er_nome').value.trim(),
+    serial,
+    TipoEquipamento: $('er_tp_equip').value,
+    IpAddress: $('er_ip').value.trim(),
+    Porta: Number($('er_porta').value) || 443,
+    REPType: $('er_tipo').value,
+    ModoConexao: $('er_modo').value,
+    id_Empregador: Number($('er_empregador').value) || null,
+  };
+  if ($('er_pass').value) body.Passcode = $('er_pass').value;
+  const btn = $('er_save'); btn.disabled = true; btn.textContent = 'Salvando...';
+  try {
+    const r = await api('/api/reps/' + id, { method: 'PUT', body: JSON.stringify(body) });
+    $('repEditModal').classList.add('hidden');
+    toast('REP atualizado' + (r.id_Equipamento !== id ? ` (novo id ${r.id_Equipamento})` : '') + '.', 'success');
+    await loadReps(); await loadEmpregadores(); await carregarVinculo(); await carregarPainel();
+  } catch (e) { setMsg(msg, false, e.message); }
+  finally { btn.disabled = false; btn.textContent = 'Salvar alterações'; }
+};
 
 // ---------- Empregadores ----------
 async function loadEmpregadores() {
@@ -2116,13 +2348,43 @@ $('a_sync').onclick = async () => {
   catch (e) { toast(e.message, 'error'); }
 };
 // Exportação de AFD: empregador -> REP (formato e serial automáticos do cadastro).
-let E_EXPORT_REPS = [];
+let E_EXPORT_EQUIPS = [];
 async function carregarExportAfd() {
   if (!temEmpresa()) return;
   try {
-    const [emps, reps] = await Promise.all([api('/api/empregadores'), api('/api/reps')]);
+    const [emps, reps, idfaces] = await Promise.all([
+      api('/api/empregadores'), api('/api/reps'),
+      api('/api/idface/dispositivos').catch(() => []),
+    ]);
     E_EMPREGADORES = emps || [];
-    E_EXPORT_REPS = reps || [];
+    const equips = [];
+    for (const r of (reps || [])) {
+      if (Number(r.ativo ?? 1) !== 1) continue;
+      equips.push({
+        key: 'rep:' + r.id_Equipamento,
+        tipo: 'idclass',
+        idEquipamento: r.id_Equipamento,
+        idDispositivo: null,
+        nome: r.Nome || 'REP',
+        serial: r.Serial || String(r.id_Equipamento),
+        formato: r.REPType || '1510',
+        id_Empregador: Number(r.id_Empregador) || 0,
+      });
+    }
+    for (const d of (idfaces || [])) {
+      if (Number(d.ativo_num ?? d.ativo) !== 1) continue;
+      equips.push({
+        key: 'idface:' + d.id,
+        tipo: 'idface',
+        idEquipamento: null,
+        idDispositivo: d.id,
+        nome: d.nome || 'iDFace',
+        serial: d.serial || String(d.id),
+        formato: String(d.portaria || '671'),
+        id_Empregador: Number(d.id_Empregador) || 0,
+      });
+    }
+    E_EXPORT_EQUIPS = equips;
     const empSel = $('e_empregador');
     const keepEmp = empSel.value;
     empSel.innerHTML = '<option value="0">— Selecione o empregador —</option>' +
@@ -2130,36 +2392,37 @@ async function carregarExportAfd() {
     empSel.value = keepEmp && E_EMPREGADORES.some(e => String(e.id_Empregador) === String(keepEmp)) ? keepEmp : '0';
     atualizarRepsExport();
   } catch (e) {
-    $('e_eqp').innerHTML = '<option value="0">— erro ao carregar REPs —</option>';
+    $('e_eqp').innerHTML = '<option value="0">— erro ao carregar equipamentos —</option>';
   }
 }
-function atualizarRepsExport(keepRep) {
+function atualizarRepsExport(keepKey) {
   const emp = Number($('e_empregador').value || 0);
   const sel = $('e_eqp');
-  const reps = E_EXPORT_REPS.filter(r => !emp || Number(r.id_Empregador) === emp);
-  if (emp && !reps.length) {
-    sel.innerHTML = '<option value="0">— nenhum REP deste empregador —</option>';
+  const equips = E_EXPORT_EQUIPS.filter(e => !emp || Number(e.id_Empregador) === emp);
+  if (emp && !equips.length) {
+    sel.innerHTML = '<option value="0">— nenhum equipamento vinculado a este empregador —</option>';
+  } else if (!emp) {
+    sel.innerHTML = '<option value="0">— Selecione o empregador acima —</option>';
   } else {
-    const rotulo = emp ? '— Selecione o REP —' : '— Selecione o empregador acima —';
-    sel.innerHTML = `<option value="0">${rotulo}</option>` + reps.map(r =>
-      `<option value="${r.id_Equipamento}" data-serial="${escHtml(r.Serial || r.id_Equipamento)}" data-tipo="${escHtml(r.REPType || '1510')}">${escHtml((r.Nome || 'REP') + ' · série ' + (r.Serial || r.id_Equipamento))}</option>`
+    sel.innerHTML = '<option value="0">— Selecione o equipamento —</option>' + equips.map(e =>
+      `<option value="${escHtml(e.key)}">${escHtml(e.nome + ' · ' + (e.tipo === 'idface' ? 'iDFace' : 'iDClass') + ' · série ' + e.serial)}</option>`
     ).join('');
   }
-  if (keepRep && reps.some(r => Number(r.id_Equipamento) === Number(keepRep))) sel.value = String(keepRep);
-  else if (reps.length === 1) sel.value = String(reps[0].id_Equipamento);
+  if (keepKey && equips.some(e => e.key === keepKey)) sel.value = keepKey;
+  else if (equips.length === 1) sel.value = equips[0].key;
   aplicarRepExport();
 }
 function aplicarRepExport() {
-  const id = Number($('e_eqp').value || 0);
-  const rep = E_EXPORT_REPS.find(r => Number(r.id_Equipamento) === id);
-  if (rep) {
-    const formato = String(rep.REPType || '1510');
+  const key = $('e_eqp').value;
+  const eq = E_EXPORT_EQUIPS.find(e => e.key === key);
+  if (eq) {
+    const formato = String(eq.formato || '1510');
     if (![...$('e_formato').options].some(o => o.value === formato)) {
       const o = document.createElement('option'); o.value = formato; o.textContent = formato;
       $('e_formato').appendChild(o);
     }
     $('e_formato').value = formato;
-    $('e_serial').value = rep.Serial || String(rep.id_Equipamento);
+    $('e_serial').value = eq.serial || '';
   } else {
     $('e_formato').value = '1510';
     $('e_serial').value = '';
@@ -2169,20 +2432,27 @@ $('e_empregador').onchange = () => atualizarRepsExport();
 $('e_eqp').onchange = aplicarRepExport;
 $('e_exp').onclick = async () => {
   try {
-    const idEquipamento = Number($('e_eqp').value || 0);
-    if (!idEquipamento) throw new Error('Selecione o empregador e o REP.');
+    const key = $('e_eqp').value;
+    const eq = E_EXPORT_EQUIPS.find(e => e.key === key);
+    if (!eq) throw new Error('Selecione o empregador e o equipamento.');
     const dataInicio = $('e_ini').value || undefined;
     const dataFim = $('e_fim').value || undefined;
     if (dataInicio && dataFim && dataInicio > dataFim) throw new Error('A data fim deve ser maior ou igual à data início.');
-    const rep = E_EXPORT_REPS.find(r => Number(r.id_Equipamento) === idEquipamento);
-    const formato = rep?.REPType || $('e_formato').value;
-    const serial = rep?.Serial || $('e_serial').value || String(idEquipamento);
-    const res = await fetch(API + '/api/afd/export', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ idEquipamento, dataInicio, dataFim, serial, formato }) });
+    const res = await fetch(API + '/api/afd/export', {
+      method: 'POST', headers: authHeaders(),
+      body: JSON.stringify({
+        tipoEquipamento: eq.tipo,
+        idEquipamento: eq.idEquipamento,
+        idDispositivo: eq.idDispositivo,
+        dataInicio, dataFim, serial: eq.serial, formato: eq.formato,
+      }),
+    });
     if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d.error || ('HTTP ' + res.status)); }
     const blob = await res.blob();
     const fn = (res.headers.get('content-disposition') || '').match(/filename="([^"]+)"/);
     const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = fn ? fn[1] : 'AFD.txt'; a.click(); URL.revokeObjectURL(url);
-    toast('Download iniciado' + (fn ? ': ' + fn[1] : '.'), 'success');
+    const origem = res.headers.get('x-afd-origem');
+    toast('Download iniciado' + (fn ? ': ' + fn[1] : '.') + (origem === 'idface-bruto' ? ' (AFD bruto do iDFace)' : ''), 'success');
   } catch (e) { toast(e.message, 'error'); }
 };
 $('i_import').onclick = async () => {

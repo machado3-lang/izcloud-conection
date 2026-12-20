@@ -325,6 +325,26 @@ export async function atualizarDispositivo(pool, id, campos = {}) {
   if (norm.sync_auto !== undefined) norm.sync_auto = bitLigado(norm.sync_auto) ? 1 : 0;
   if (norm.idEmpregador !== undefined && norm.id_Empregador === undefined) norm.id_Empregador = norm.idEmpregador;
   if (norm.id_Empregador !== undefined) norm.id_Empregador = norm.id_Empregador ? Number(norm.id_Empregador) : null;
+  if (norm.deviceId !== undefined && norm.device_id === undefined) norm.device_id = norm.deviceId;
+  if (norm.idcloudCode !== undefined && norm.idcloud_code === undefined) norm.idcloud_code = norm.idcloudCode;
+  if (norm.serial !== undefined || norm.device_id !== undefined) {
+    const atual = await buscarDispositivo(pool, Number(id));
+    if (!atual) return null;
+    const s = norm.serial !== undefined ? String(norm.serial || '').trim() : String(atual.serial || '').trim();
+    const d = norm.device_id !== undefined
+      ? String(norm.device_id || '').replace(/\D/g, '')
+      : String(atual.device_id || '').replace(/\D/g, '');
+    if (!s) throw new Error('Informe o numero de serie do iDFace');
+    if (!d) throw new Error('Informe o device ID do iDFace');
+    if (norm.serial !== undefined) norm.serial = s;
+    if (norm.device_id !== undefined) norm.device_id = d;
+    const [dup] = await pool.query(
+      `SELECT id FROM idface_dispositivos
+        WHERE id <> ? AND ativo = 1 AND (device_id = ? OR serial = ?) LIMIT 1`,
+      [Number(id), d, s]
+    );
+    if (dup.length) throw new Error(`iDFace ja cadastrado (id ${dup[0].id}) com este serial/device ID`);
+  }
   for (const k of ['nome', 'id_Empregador', 'id_Equipamento', 'portaria', 'device_id', 'serial', 'idcloud_code', 'ativo',
     'sync_auto', 'sync_intervalo', 'ultima_sync', 'ultimo_erro', 'firmware', 'modelo']) {
     if (norm[k] !== undefined) { cols.push(`${k} = ?`); vals.push(norm[k]); }

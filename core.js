@@ -522,6 +522,7 @@ export async function aplicarMigracoesTenant(schema) {
     ['equip_pessoa', 'UltimoEnvio', 'DATETIME'],
     ['empregadores', 'DataAtualizacao', 'DATETIME'],
     ['equipamentos', 'TipoEquipamento', "VARCHAR(20) DEFAULT 'idclass'"],
+    ['equipamentos', 'Ativo', 'BIT DEFAULT 1'],
     ['idface_dispositivos', 'id_Empregador', 'INT'],
     ['idface_dispositivos', 'sync_auto', 'BIT DEFAULT 1'],
     ['idface_dispositivos', 'sync_intervalo', 'INT DEFAULT 300'],
@@ -718,6 +719,10 @@ export async function listarColetasRep(schema, limite = 100) {
 // Cache curto: a varredura percorre os tenants e nao pode rodar a cada conexao
 // do REP (a cada ~30s). 60s de atraso para um REP recem-cadastrado e' aceitavel.
 const _cacheSerial = new Map();
+export function limparCacheSerialReps() {
+  try { _cacheSerial.clear(); } catch { /* ignora */ }
+}
+
 export async function buscarRepPorSerial(serial) {
   const alvo = String(serial || '').trim();
   if (!alvo) return null;
@@ -734,7 +739,8 @@ export async function buscarRepPorSerial(serial) {
                 COALESCE(Serial, CAST(id_Equipamento AS CHAR)) AS Serial,
                 Passcode
            FROM equipamentos
-          WHERE Serial = ? OR CAST(id_Equipamento AS CHAR) = ?
+          WHERE (Ativo IS NULL OR Ativo = 1)
+            AND (Serial = ? OR CAST(id_Equipamento AS CHAR) = ?)
           LIMIT 1`,
         [alvo, alvo]
       );

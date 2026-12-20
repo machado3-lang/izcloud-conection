@@ -14,7 +14,7 @@ import { sincronizarAfd, coletarAfdRep, iniciarPoller } from './sync.js';
 import { salvarArquivoAfd, listarArquivos, lerArquivoAfd } from './afdStore.js';
 import * as idface from './idface.js';
 import { getCorePool, getTenantPool, verificarConexaoCore, inicializarCore, criarCliente, listarClientes, criarUsuario, listarUsuarios, removerUsuario, criarConta, verificarConta, buscarConta, existeAdmin, listarEmpresas, criarEmpresa, atualizarEmpresa, listarContas, atualizarConta, resetarSenhaConta, listarTodasEmpresas, atualizarEmpresaAdmin, auditar, listarAuditoria, aplicarMigracoesTenant, gerarCredencialRep, listarCapturasRep, limparCapturasRep,
-  estadoColetaRep, listarColetasRep, migrarTenantsExistentes, verificarSenhaAtual } from './core.js';
+  estadoColetaRep, listarColetasRep, migrarTenantsExistentes, verificarSenhaAtual, limparCacheSerialReps } from './core.js';
 import { login, authTenant, authConta, authAdmin, adminKey, requireAdmin, requireTenantAdmin, limiteTentativas, registrarFalha, limparFalhas, validarLogin, validarSenha } from './auth.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -700,7 +700,7 @@ app.post('/api/reps', async (req, res) => {
        ON DUPLICATE KEY UPDATE Serial=VALUES(Serial), Nome=VALUES(Nome), IpAddress=VALUES(IpAddress),
          Porta=VALUES(Porta), Passcode=VALUES(Passcode), REPType=VALUES(REPType), ModoConexao=VALUES(ModoConexao),
          id_Empregador=COALESCE(VALUES(id_Empregador), id_Empregador),
-         TipoEquipamento=VALUES(TipoEquipamento)`,
+         TipoEquipamento=VALUES(TipoEquipamento), Ativo=1`,
       [id, serialTexto || String(id), Nome, IpAddress, Porta, Passcode, REPType, ModoConexao || 'nuvem_puxa', id_Empregador || null, tipoEquip]
     );
     res.json({ ok: true, id_Equipamento: id, serial: serialTexto || String(id), TipoEquipamento: tipoEquip });
@@ -808,6 +808,51 @@ app.post('/api/reps/:id/vincular-empresa', async (req, res) => {
 app.get('/api/reps', async (req, res) => {
   try { res.json(await new IdCloudClient(req.db).listarEquipamentos()); }
   catch (e) { res.status(502).json({ error: e.message }); }
+});
+
+// Editar nome/IP/porta/portaria/modo/empregador de um REP iDClass.
+app.put('/api/reps/:id', async (req, res) => {
+  try {
+    const r = await new IdCloudClient(req.db).atualizarEquipamento(req.params.id, req.body || {});
+    limparCacheSerialReps();
+    res.json(r);
+  } catch (e) {
+    const naoAchado = /nao encontrado/i.test(String(e.message));
+    res.status(naoAchado ? 404 : 400).json({ error: e.message });
+  }
+});
+
+app.post('/api/reps/:id/inativar', async (req, res) => {
+  try {
+    const r = await new IdCloudClient(req.db).definirAtivoEquipamento(req.params.id, 0);
+    limparCacheSerialReps();
+    res.json(r);
+  } catch (e) { res.status(502).json({ error: e.message }); }
+});
+
+app.post('/api/reps/:id/reativar', async (req, res) => {
+  try {
+    const r = await new IdCloudClient(req.db).definirAtivoEquipamento(req.params.id, 1);
+    limparCacheSerialReps();
+    res.json(r);
+  } catch (e) { res.status(502).json({ error: e.message }); }
+});
+
+// Exclusao definitiva de REP iDClass: senha + confirmacao; apaga marcações e vinculos.
+app.post('/api/reps/:id/excluir', requireTenantAdmin, async (req, res) => {
+  try {
+    const { senha, confirmar } = req.body || {};
+    if (confirmar !== true) {
+      return res.status(400).json({ error: 'Confirme que deseja excluir todas as marcacoes vinculadas' });
+    }
+    if (!senha) return res.status(400).json({ error: 'Informe a senha para excluir' });
+    const ok = await verificarSenhaAtual(req.tenant, String(senha));
+    if (!ok) return res.status(401).json({ error: 'Senha incorreta' });
+    const r = await new IdCloudClient(req.db).excluirEquipamento(req.params.id);
+    if (!r) return res.status(404).json({ error: 'REP nao encontrado' });
+    limparCacheSerialReps();
+    res.json(r);
+  } catch (e) { res.status(502).json({ error: e.message }); }
 });
 
 // Vinculos pessoa<->REP (subset de funcionarios por equipamento)
@@ -1126,7 +1171,58 @@ function nomeArquivoAfd(serial, data = new Date()) {
 // Export por periodo (baixavel pelo cliente ou por sistema externo)
 app.post('/api/afd/export', async (req, res) => {
   try {
-    const { idEquipamento, dataInicio, dataFim, serial, formato } = req.body || {};
+    const { idEquipamento, idDispositivo, tipoEquipamento, dataInicio, dataFim, serial, formato } = req.body || {};
+    // iDFace: o arquivo valido e' o AFD bruto salvo pelo push (595/671, com
+    // header/trailer/CRC originais). Se ainda nao houver arquivo, so da para
+    // montar 1510 quando as linhas gravadas forem do layout 1510/595.
+    if (String(tipoEquipamento || '').toLowerCase() === 'idface' || Number(idDispositivo || 0) > 0) {
+      const idDisp = Number(idDispositivo || 0);
+      if (!idDisp) throw new Error('Informe o iDFace.');
+      const [ds] = await req.db.query('SELECT * FROM idface_dispositivos WHERE id = ?', [idDisp]);
+      if (!ds.length) throw new Error('iDFace nao encontrado');
+      const disp = ds[0];
+      const serialFinal = String(serial || disp.serial || ('idface_' + disp.id));
+      const [ars] = await req.db.query(
+        `SELECT id FROM afd_arquivos
+          WHERE id_dispositivo = ? AND origem = 'idface'
+          ORDER BY id DESC LIMIT 1`, [disp.id]
+      );
+      if (ars.length) {
+        const arq = await lerArquivoAfd(req.db, ars[0].id);
+        if (arq && arq.conteudo != null) {
+          res.setHeader('Content-Type', 'text/plain; charset=iso-8859-1');
+          res.setHeader('Content-Disposition', `attachment; filename="${nomeArquivoAfd(serialFinal)}"`);
+          res.setHeader('X-AFD-Origem', 'idface-bruto');
+          return res.send(arq.conteudo);
+        }
+      }
+      const [marks] = await req.db.query(
+        `SELECT linha FROM idface_marcacoes
+          WHERE id_dispositivo = ? AND origem = 'export_afd' AND tipo_registro = '3'
+          ORDER BY nsr ASC`, [disp.id]
+      );
+      const linhas = marks.map((m) => m.linha).filter(Boolean);
+      const primeira = linhas[0] || '';
+      if (!linhas.length || (primeira.length > 14 && primeira[14] === '-')) {
+        throw new Error('Nenhum AFD bruto do iDFace disponivel ainda. Aguarde a sincronizacao (export_afd 595/671).');
+      }
+      let empregador = null;
+      if (disp.id_Empregador) {
+        try {
+          const [es] = await req.db.query(
+            'SELECT * FROM empregadores WHERE id_Empregador = ?', [disp.id_Empregador]
+          );
+          empregador = es[0] || null;
+        } catch { empregador = null; }
+      }
+      const { texto } = gerarPorPeriodo({
+        linhasCruas: linhas, serial: serialFinal, dataInicio, dataFim,
+        formato: '1510', empregador,
+      });
+      res.setHeader('Content-Type', 'text/plain; charset=iso-8859-1');
+      res.setHeader('Content-Disposition', `attachment; filename="${nomeArquivoAfd(serialFinal)}"`);
+      return res.send(texto);
+    }
     let idEq = Number(idEquipamento || 0);
     let rep = {};
     if (idEq) {
@@ -1156,7 +1252,11 @@ app.post('/api/afd/export', async (req, res) => {
     res.setHeader('Content-Type', 'text/plain; charset=iso-8859-1');
     res.setHeader('Content-Disposition', `attachment; filename="${nomeArquivoAfd(serialFinal)}"`);
     res.send(texto);
-  } catch (e) { res.status(e.message && /Informe o REP/.test(e.message) ? 400 : 502).json({ error: e.message }); }
+  } catch (e) {
+    const msg = String(e.message || '');
+    const cliente = /Informe|Selecione|nao encontrado|Nenhum AFD bruto/.test(msg);
+    res.status(cliente ? 400 : 502).json({ error: msg });
+  }
 });
 
 // Fetch para sistemas externos (ex.: Secullum): sincroniza e devolve as novas marcacoes
@@ -1385,7 +1485,10 @@ app.put('/api/idface/dispositivos/:id', async (req, res) => {
     if (!disp) return res.status(404).json({ error: 'dispositivo nao encontrado' });
     _cacheTokenPush.clear();
     res.json(disp);
-  } catch (e) { res.status(502).json({ error: e.message }); }
+  } catch (e) {
+    const validacao = /Informe|ja cadastrado|invalido/i.test(String(e.message));
+    res.status(validacao ? 400 : 502).json({ error: e.message });
+  }
 });
 
 // Inativar/reativar: para o push e preserva todo o historico.

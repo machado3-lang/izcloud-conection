@@ -96,7 +96,8 @@ export function iniciarPoller(getCore, getTenant, intervalMs = 60000) {
         try {
           const [reps] = await tp.query(
             "SELECT id_Equipamento, IpAddress, Porta, Passcode, REPType FROM equipamentos " +
-            "WHERE IpAddress IS NOT NULL AND (ModoConexao IS NULL OR ModoConexao = 'nuvem_puxa')"
+            "WHERE IpAddress IS NOT NULL AND (Ativo IS NULL OR Ativo = 1) " +
+            "AND (ModoConexao IS NULL OR ModoConexao = 'nuvem_puxa')"
           );
           for (const r of reps) {
             try {

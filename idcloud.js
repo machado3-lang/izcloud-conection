@@ -1,4 +1,4 @@
-// idcloud.js — Cliente do BANCO DO iZCloud (NOSSO MySQL, modelo iDCloud)
+﻿// idcloud.js â€” Cliente do BANCO DO iZCloud (NOSSO MySQL, modelo iDCloud)
 // Este e o banco da NOSSA nuvem (nao o da ControlID). O REP sincroniza aqui
 // (se configuravel) ou nosso servidor popula aqui via FCGI IP-direto.
 // Credenciais vindas do NOSSO servidor (env IDCLOUD_*).
@@ -35,6 +35,7 @@ export class IdCloudClient {
     const [rows] = await this.pool.query(
       "SELECT q.id_Equipamento, COALESCE(q.Serial, CAST(q.id_Equipamento AS CHAR)) AS Serial, " +
       "q.Nome, q.utc_Equipamento, q.statusPapel, q.qtdePessoas, q.qtdeDigitais, q.IpAddress, q.Porta, q.REPType, q.ModoConexao, COALESCE(q.TipoEquipamento, 'idclass') AS TipoEquipamento, " +
+      'IF(q.Ativo IS NULL OR q.Ativo = 1, 1, 0) AS ativo, ' +
       'q.id_Empregador, e.RazaoSocial AS Empregador, e.CNPJ_CPF AS EmpregadorDoc, e.CEI AS EmpregadorCEI, ' +
       '(SELECT COUNT(*) FROM rep_usuarios ru WHERE ru.id_Equipamento = q.id_Equipamento) AS usuarios_rep, ' +
       '(SELECT COUNT(*) FROM rep_usuarios ru WHERE ru.id_Equipamento = q.id_Equipamento AND ru.valido = 1) AS usuarios_validos, ' +
@@ -44,6 +45,127 @@ export class IdCloudClient {
       'ORDER BY q.id_Equipamento'
     );
     return rows;
+  }
+
+  async definirAtivoEquipamento(id, ativo) {
+    await this.pool.query(
+      'UPDATE equipamentos SET Ativo = ?, DataAtualizacao = NOW() WHERE id_Equipamento = ?',
+      [ativo ? 1 : 0, Number(id)]
+    );
+    return { ok: true, id_Equipamento: Number(id), ativo: ativo ? 1 : 0 };
+  }
+
+  async atualizarEquipamento(id, p = {}) {
+    const idn = Number(id);
+    const [ex] = await this.pool.query(
+      'SELECT id_Equipamento, Serial, Nome FROM equipamentos WHERE id_Equipamento = ?', [idn]
+    );
+    if (!ex.length) throw new Error('REP nao encontrado');
+    const atual = ex[0];
+
+    // Numero de serie: no contrato iDCloud ele tambem e' o id_Equipamento.
+    // Alterar o serial renomeia o id e propaga para as tabelas vinculadas.
+    let novoId = idn;
+    let novaLinhaSerial = null;
+    const serialInformado = p.serial !== undefined ? p.serial : (p.Serial !== undefined ? p.Serial : p.NovoSerial);
+    if (serialInformado !== undefined) {
+      const sTxt = String(serialInformado || '').trim();
+      const nNum = Number(sTxt);
+      if (!sTxt || !Number.isInteger(nNum) || nNum <= 0) {
+        throw new Error('Numero de serie invalido (use os digitos do serial do REP)');
+      }
+      novoId = nNum;
+      novaLinhaSerial = sTxt;
+      if (novoId !== idn) {
+        const [dup] = await this.pool.query(
+          'SELECT id_Equipamento FROM equipamentos WHERE id_Equipamento = ? LIMIT 1', [novoId]
+        );
+        if (dup.length) throw new Error(`Ja existe um REP com o id/serial ${novoId}`);
+      }
+    }
+
+    const sets = [];
+    const vals = [];
+    const add = (col, val) => { sets.push(`${col} = ?`); vals.push(val); };
+    if (novaLinhaSerial !== null) {
+      add('id_Equipamento', novoId);
+      add('Serial', novaLinhaSerial);
+    }
+    if (p.Nome !== undefined) add('Nome', String(p.Nome || '').slice(0, 50) || null);
+    if (p.IpAddress !== undefined) add('IpAddress', String(p.IpAddress || '').trim() || null);
+    if (p.Porta !== undefined) add('Porta', p.Porta ? Number(p.Porta) : null);
+    if (p.Passcode !== undefined && String(p.Passcode) !== '') add('Passcode', String(p.Passcode));
+    if (p.REPType !== undefined) add('REPType', p.REPType ? String(p.REPType).slice(0, 4) : null);
+    if (p.ModoConexao !== undefined) add('ModoConexao', p.ModoConexao === 'rep_empurra' ? 'rep_empurra' : 'nuvem_puxa');
+    if (p.TipoEquipamento !== undefined) {
+      add('TipoEquipamento', p.TipoEquipamento === 'idclass_facial' ? 'idclass_facial' : 'idclass');
+    }
+    if (p.id_Empregador !== undefined || p.idEmpregador !== undefined) {
+      const emp = p.id_Empregador !== undefined ? p.id_Empregador : p.idEmpregador;
+      add('id_Empregador', emp ? Number(emp) : null);
+    }
+    if (!sets.length) return { ok: true, id_Equipamento: idn };
+    sets.push('DataAtualizacao = NOW()');
+
+    if (novoId !== idn) {
+      // Propaga o novo id para as tabelas que referenciam o equipamento.
+      const conn = await this.pool.getConnection();
+      try {
+        await conn.beginTransaction();
+        for (const [tabela, coluna] of [
+          ['afd', 'id_Equipamento'], ['marcacoes', 'id_Equipamento'],
+          ['equip_pessoa', 'id_Equipamento'], ['departamentos_equip', 'id_Equipamento'],
+          ['sync_status', 'id_Equipamento'], ['rep_usuarios', 'id_Equipamento'],
+          ['afd_arquivos', 'id_Equipamento'], ['idface_dispositivos', 'id_Equipamento'],
+        ]) {
+          try { await conn.query(`UPDATE ${tabela} SET ${coluna} = ? WHERE ${coluna} = ?`, [novoId, idn]); }
+          catch { /* tabela opcional em tenant antigo */ }
+        }
+        try { await conn.query('UPDATE rep_coletas SET id_reps = ?, serial = ? WHERE id_reps = ?', [novoId, novaLinhaSerial, idn]); } catch {}
+        await conn.query(
+          `UPDATE equipamentos SET ${sets.join(', ')} WHERE id_Equipamento = ?`, [...vals, idn]
+        );
+        await conn.commit();
+      } catch (e) {
+        try { await conn.rollback(); } catch {}
+        throw e;
+      } finally {
+        try { conn.release(); } catch {}
+      }
+    } else {
+      await this.pool.query(
+        `UPDATE equipamentos SET ${sets.join(', ')} WHERE id_Equipamento = ?`, [...vals, idn]
+      );
+    }
+    return { ok: true, id_Equipamento: novoId, serial: novaLinhaSerial || atual.Serial || String(idn) };
+  }
+
+  // Exclusao definitiva de um REP iDClass: remove marcacoes, vinculos, arquivos
+  // e o proprio equipamento. O usuario confirma com senha na rota.
+  async excluirEquipamento(id) {
+    const n = Number(id);
+    const [ex] = await this.pool.query(
+      'SELECT id_Equipamento, Serial, Nome FROM equipamentos WHERE id_Equipamento = ?', [n]
+    );
+    if (!ex.length) return null;
+    const removidos = {};
+    const apagar = async (tabela, coluna) => {
+      try {
+        const [r] = await this.pool.query(`DELETE FROM ${tabela} WHERE ${coluna} = ?`, [n]);
+        removidos[tabela] = Number(r?.affectedRows || 0);
+      } catch { removidos[tabela] = 0; }
+    };
+    await apagar('afd', 'id_Equipamento');
+    await apagar('marcacoes', 'id_Equipamento');
+    await apagar('equip_pessoa', 'id_Equipamento');
+    await apagar('departamentos_equip', 'id_Equipamento');
+    await apagar('sync_status', 'id_Equipamento');
+    await apagar('rep_coletas', 'id_reps');
+    await apagar('rep_usuarios', 'id_Equipamento');
+    await apagar('afd_arquivos', 'id_Equipamento');
+    try { await this.pool.query('UPDATE idface_dispositivos SET id_Equipamento = NULL WHERE id_Equipamento = ?', [n]); } catch { /* opcional */ }
+    await this.pool.query('DELETE FROM equipamentos WHERE id_Equipamento = ?', [n]);
+    return { ok: true, id_Equipamento: n, removidos };
   }
 
   // Snapshot dos usuarios do REP (load_users), inclusive os ignorados
@@ -558,7 +680,7 @@ export class IdCloudClient {
   // METRICAS DO PAINEL
   // Tudo em uma transacao logica so, sobre as tabelas que ja existem.
   // Sem dado de AFD no banco (nunca sincronizou) os cards mostram 0 em vez de
-  // erro — a UI decide o que fazer com isso.
+  // erro â€” a UI decide o que fazer com isso.
   // ===================================================================
 
   // 'YYYY-MM-DD HH:00:00' para uma data local. O MySQL guarda DATETIME sem fuso,
@@ -611,7 +733,7 @@ export class IdCloudClient {
       [dIni + ' 00:00:00', dHoje]
     );
 
-    // serie diaria: preenche os dias sem marcação com 0 (o grafico nao pode
+    // serie diaria: preenche os dias sem marcaÃ§Ã£o com 0 (o grafico nao pode
     // "pular" um dia e fazer o cliente achar que nao houve coleta)
     const [serie] = await this.pool.query(
       `SELECT DATE(Data) AS dia, COUNT(*) AS c, COUNT(DISTINCT PIS) AS pessoas
@@ -632,7 +754,7 @@ export class IdCloudClient {
       serieDias.push({ dia: chave, ...(porDia[chave] || { total: 0, pessoas: 0 }) });
     }
 
-    // marcações por REP no periodo (grafico de barras comparativo)
+    // marcaÃ§Ãµes por REP no periodo (grafico de barras comparativo)
     const [porRep] = await this.pool.query(
       `SELECT id_Equipamento, COUNT(*) AS total
          FROM afd WHERE Data >= ? AND Data < DATE_ADD(?, INTERVAL 1 DAY)
@@ -649,7 +771,7 @@ export class IdCloudClient {
         ORDER BY a.Data DESC, a.NSR DESC LIMIT 10`
     );
 
-    // empresa mais ativa no periodo — util como "destaque" do painel
+    // empresa mais ativa no periodo â€” util como "destaque" do painel
     const [topPessoas] = await this.pool.query(
       `SELECT p.id_pessoa, p.Nome, p.PIS, p.CPF, COUNT(*) AS c
          FROM afd a JOIN pessoas p ON (p.PIS = a.PIS OR p.CPF = a.PIS)
@@ -706,3 +828,4 @@ export class IdCloudClient {
     };
   }
 }
+

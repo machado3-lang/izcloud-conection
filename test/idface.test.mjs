@@ -5,6 +5,7 @@ import {
   parseAfdIdface, parseAccessLogs, parseUsuarios, montarComando, processarResultado,
   parseImageInfo, parseUserImages, sanitizarRespostaAuditoria,
   enfileirarCicloSync, agendarSyncAutomatica, criarDispositivo, excluirDispositivo,
+  atualizarDispositivo,
 } from '../idface.js';
 
 const afd595 = [
@@ -352,6 +353,26 @@ console.log('16) excluirDispositivo apaga todas as tabelas vinculadas');
   assert.ok(deletes.includes('idface_usuarios'));
   assert.ok(deletes.includes('idface_dispositivos'));
   assert.equal(r.removidos.idface_marcacoes, 2);
+}
+
+console.log('17) atualizarDispositivo salva o id_Empregador do iDFace');
+{
+  let updateSql = null, updateParams = null;
+  const pool = {
+    query: async (sql, params = []) => {
+      if (/^SELECT \* FROM idface_dispositivos WHERE id = \?/.test(sql.trim())) {
+        return [[{ id: 2, nome: 'iDFace', id_Empregador: params[0] === 2 ? 5 : null }]];
+      }
+      if (/^UPDATE idface_dispositivos SET/.test(sql.trim())) {
+        updateSql = sql; updateParams = params; return [{ affectedRows: 1 }];
+      }
+      return [[]];
+    },
+  };
+  const d = await atualizarDispositivo(pool, 2, { id_Empregador: 5 });
+  assert.match(updateSql, /id_Empregador = \?/);
+  assert.deepEqual(updateParams, [5, 2]);
+  assert.equal(d.id_Empregador, 5);
 }
 
 console.log('\nRESULTADO: TODOS OS TESTES DO IDFACE PASSARAM');

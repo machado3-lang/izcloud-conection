@@ -88,9 +88,37 @@ API: `PUT /api/idface/dispositivos/:id` aceita `{ "id_Empregador": 3 }` (ou
   dispositivo e **todas** as marcações, usuários/faces, vínculos, comandos,
   resultados e arquivos AFD vinculados a ele. Ação irreversível.
 
-Na tela, a lista **iDFace cadastrados (push)** tem os botões **Inativar** /
-**Reativar** e **Excluir…** (abre o modal com aviso, checkbox de confirmação e
-senha).
+Na tela, a lista **iDFace cadastrados (push)** tem os botões **Editar**,
+**Inativar** / **Reativar** e **Excluir…** (abre o modal com aviso, checkbox de
+confirmação e senha). Quando o iDFace está inativo, o cartão fica recolhido
+mostrando apenas nome, serial, device ID, status e os botões **Reativar** /
+**Excluir…**.
+
+### 2.3 REPs iDClass: inativar, reativar, editar e excluir
+
+O mesmo fluxo existe para os REPs iDClass (`equipamentos.Ativo`):
+
+- **Editar** (`PUT /api/reps/:id`): altera nome, número de série/id
+  (`id_Equipamento`), IP, porta, passcode, portaria, modo, tipo e empregador.
+  Trocar o número de série propaga o novo id para `afd`, `marcacoes`,
+  `equip_pessoa`, `sync_status`, `rep_coletas`, `rep_usuarios` e
+  `afd_arquivos` dentro de uma transação;
+- **Inativar** (`POST /api/reps/:id/inativar`): para o poller/coleta e mantém o
+  histórico; na lista o REP inativo fica recolhido (nome, serial, status,
+  Reativar/Excluir);
+- **Reativar** (`POST /api/reps/:id/reativar`);
+- **Excluir…** (`POST /api/reps/:id/excluir`, `{ senha, confirmar: true }`):
+  exige admin + senha do usuário e apaga marcações (`afd`, `marcacoes`),
+  vínculos (`equip_pessoa`), `sync_status`, `rep_coletas`, `rep_usuarios`,
+  `afd_arquivos` e o equipamento.
+
+### 2.4 Exportação de AFD por empregador
+
+Na aba **AFD → Exportar AFD por período**, ao escolher o empregador a lista
+mostra **todos os equipamentos ativos vinculados a ele**: REPs iDClass e
+iDFaces. Para iDClass o AFD é gerado pelo período/filtro; para iDFace é usado
+o **AFD bruto** salvo pelo push (`afd_arquivos`, origem `idface`), mantendo
+header/trailer/CRC originais.
 
 ## 3. Sincronização automática (push)
 
