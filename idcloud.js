@@ -83,7 +83,18 @@ export class IdCloudClient {
     const params = [];
     if (idEquipamento) { sql += ' AND id_Equipamento = ?'; params.push(idEquipamento); }
     if (dataInicio) { sql += ' AND Data >= ?'; params.push(dataInicio); }
-    if (dataFim) { sql += ' AND Data <= ?'; params.push(dataFim); }
+    if (dataFim) {
+      // Data fim so com o dia (YYYY-MM-DD): inclui o dia inteiro. Antes
+      // comparava Data <= '2026-12-20' (meia-noite) e o AFD exportado por
+      // periodo saia sem nenhuma marcacao do proprio dia.
+      if (/^\d{4}-\d{2}-\d{2}$/.test(String(dataFim))) {
+        sql += ' AND Data < DATE_ADD(?, INTERVAL 1 DAY)';
+        params.push(dataFim);
+      } else {
+        sql += ' AND Data <= ?';
+        params.push(dataFim);
+      }
+    }
     sql += ' ORDER BY NSR ASC';
     const [rows] = await this.pool.query(sql, params);
     return rows; // cada row.Dado e a linha AFD crua

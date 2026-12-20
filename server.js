@@ -1109,10 +1109,15 @@ app.post('/api/afd/export', async (req, res) => {
     const { idEquipamento, dataInicio, dataFim, serial, formato } = req.body;
     const client = new IdCloudClient(req.db);
     const rows = await client.lerAfd({ idEquipamento, dataInicio, dataFim });
+    const [reps] = await req.db.query(
+      'SELECT Serial, REPType FROM equipamentos WHERE id_Equipamento = ?', [Number(idEquipamento)]
+    );
+    const rep = reps[0] || {};
     const empregador = await empregadorDoTenant(req, idEquipamento);
     const { texto, total } = gerarPorPeriodo({
       linhasCruas: rows.map(r => r.Dado).filter(Boolean),
-      serial, dataInicio, dataFim, formato, empregador,
+      serial: serial || rep.Serial || String(idEquipamento || ''),
+      dataInicio, dataFim, formato: formato || rep.REPType || '1510', empregador,
     });
     res.setHeader('Content-Type', 'text/plain; charset=iso-8859-1');
     res.setHeader('Content-Disposition', `attachment; filename="AFD_${idEquipamento}_${dataInicio || ''}_${dataFim || ''}.txt"`);
