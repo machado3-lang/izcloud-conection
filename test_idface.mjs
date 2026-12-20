@@ -133,9 +133,30 @@ try {
   try {
     const users = await chamar('load_objects', { object: 'users', limit: 100 }, { session });
     const lista = users.json?.users || [];
-    log(`\n[load_objects users] usuarios=${lista.length} (count=${users.json?.count ?? '-'})`);
+    const comFace = lista.filter((u) => Number(u.image_timestamp || 0) > 0).length;
+    log(`\n[load_objects users] usuarios=${lista.length} (count=${users.json?.count ?? '-'}), com image_timestamp>0: ${comFace}`);
     if (lista[0]) log('  1o:', JSON.stringify(lista[0]).slice(0, 500));
   } catch (e) { log('\n[load_objects users] ERRO: ' + e.message); }
+
+  // face/foto do usuario: o iDFace usa a foto para reconhecimento facial.
+  // Nao altera nada; so lista timestamps e confere se a imagem vem em base64.
+  try {
+    const imgs = await chamar('user_list_images', {}, { session, extra: 'get_timestamp=1' });
+    const info = imgs.json?.image_info || [];
+    log(`\n[user_list_images] fotos cadastradas=${info.length}`);
+    for (const i of info.slice(0, 5)) log('  ' + JSON.stringify(i));
+    if (info.length) {
+      const ids = info.slice(0, 3).map((i) => i.user_id);
+      const fotos = await chamar('user_get_image_list', { user_ids: ids }, { session, timeout: 60000 });
+      const arr = fotos.json?.user_images || [];
+      log(`[user_get_image_list] pedidos=${ids.length} recebidos=${arr.length}`);
+      for (const f of arr) {
+        if (f.error) { log(`  user_id=${f.id} ERRO: ${JSON.stringify(f.error)}`); continue; }
+        const bytes = Buffer.from(String(f.image || ''), 'base64').length;
+        log(`  user_id=${f.id} timestamp=${f.timestamp} bytes=${bytes} base64=${String(f.image || '').length} chars`);
+      }
+    }
+  } catch (e) { log('\n[user_list_images] ERRO: ' + e.message); }
 
   // Campos customizados: no iDFace o CPF fica em c_users.cpf, enquanto o PIS
   // fica em users.registration. O AFD usa users.id (não usa nenhum dos dois).

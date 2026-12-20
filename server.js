@@ -557,15 +557,21 @@ app.get(['/api/idface/:schema/:token/push', '/api/idface/:token/push'], async (r
 
     // deviceId e' estavel e pode ser gravado no primeiro poll. Se ja existe e
     // nao confere, recusa: evita um token vazado ser usado por outro aparelho.
-    const deviceId = req.query.deviceId ? Number(req.query.deviceId) : null;
-    if (dispositivo.device_id && deviceId && Number(dispositivo.device_id) !== deviceId) {
+    // Compara como texto para nao perder precisao em BIGINT de 64 bits.
+    const deviceId = req.query.deviceId ? String(req.query.deviceId).replace(/\D/g, '') : null;
+    const deviceIdSalvo = dispositivo.device_id != null ? String(dispositivo.device_id) : null;
+    if (deviceIdSalvo && deviceId && deviceIdSalvo !== deviceId) {
       return res.status(403).json({ error: 'deviceId nao confere com o token' });
     }
-    if (!dispositivo.device_id && deviceId) {
+    if (!deviceIdSalvo && deviceId) {
       await pool.query('UPDATE idface_dispositivos SET device_id = ? WHERE id = ?', [deviceId, dispositivo.id]);
     }
 
     await idface.registrarPoll(pool, dispositivo, req.query.uuid);
+    const auto = await idface.agendarSyncAutomatica(pool, dispositivo);
+    if (auto?.length) {
+      console.log(`[idface] sync automatico do dispositivo ${dispositivo.id}: ${auto.length} comando(s)`);
+    }
     const cmd = await idface.proximoComando(pool, dispositivo.id);
     if (!cmd) return res.json({ transactions: [] });
     return res.json(idface.montarComando(cmd));
@@ -598,10 +604,16 @@ app.post(['/api/idface/:schema/:token/result', '/api/idface/:token/result'], asy
       await idface.registrarResultado(pool, {
         idDispositivo: dispositivo.id, endpoint: epEfetivo, uuid, response, erro,
       });
-      resultados.push(await idface.processarResultado(pool, {
+      const resumo = await idface.processarResultado(pool, {
         schema, dispositivo, comando, endpoint: epEfetivo, response, erro,
         salvarArquivo: (dados) => salvarArquivoAfd(pool, dados),
-      }));
+      });
+      resultados.push(resumo);
+      console.log(`[idface] resultado disp=${dispositivo.id} endpoint=${epEfetivo || '?'}` +
+        (erro ? ` ERRO=${String(erro).slice(0, 120)}` : '') +
+        ` marcacoes=${resumo.marcacoes} usuarios=${resumo.usuarios} fotos=${resumo.fotos}` +
+        ` fotos_enfileiradas=${resumo.fotos_enfileiradas}` +
+        (resumo.arquivo?.id ? ` arquivo=${resumo.arquivo.id}` : ''));
     }
     return res.json({ ok: true, resultados });
   } catch (e) {
@@ -1420,6 +1432,29 @@ app.post('/api/idface/dispositivos/:id/coletar', async (req, res) => {
   } catch (e) { res.status(502).json({ error: e.message }); }
 });
 
+// Enfileira o ciclo completo (usuarios, CPF, fotos/face e AFD incremental).
+// E o mesmo ciclo que o push agenda sozinho quando o intervalo vence.
+app.post('/api/idface/dispositivos/:id/sincronizar', async (req, res) => {
+  try {
+    const disp = await idface.buscarDispositivo(req.db, req.params.id);
+    if (!disp) return res.status(404).json({ error: 'dispositivo nao encontrado' });
+    const [pend] = await req.db.query(
+      `SELECT COUNT(*) AS n FROM idface_comandos
+        WHERE id_dispositivo = ? AND status IN ('pendente', 'entregue')`, [disp.id]
+    );
+    if (Number(pend?.[0]?.n || 0) > 0) {
+      return res.json({ ok: true, comandos: [], aviso: 'Ja existe sincronizacao na fila deste dispositivo.' });
+    }
+    const comandos = await idface.enfileirarCicloSync(req.db, disp, { forcar: true });
+    res.json({ ok: true, comandos, aviso: 'O equipamento executa no proximo poll.' });
+  } catch (e) { res.status(502).json({ error: e.message }); }
+});
+
+app.get('/api/idface/dispositivos/:id/comandos', async (req, res) => {
+  try { res.json(await idface.listarComandos(req.db, req.params.id, req.query.limite)); }
+  catch (e) { res.status(502).json({ error: e.message }); }
+});
+
 app.get('/api/idface/dispositivos/:id/marcacoes', async (req, res) => {
   try {
     const { documento, inicio, fim, limite } = req.query;
@@ -1430,8 +1465,39 @@ app.get('/api/idface/dispositivos/:id/marcacoes', async (req, res) => {
 });
 
 app.get('/api/idface/dispositivos/:id/usuarios', async (req, res) => {
-  try { res.json(await idface.listarUsuarios(req.db, req.params.id)); }
-  catch (e) { res.status(502).json({ error: e.message }); }
+  try {
+    const comFoto = /^(1|true|sim)$/i.test(String(req.query.comFoto || req.query.foto || ''));
+    res.json(await idface.listarUsuarios(req.db, req.params.id, { comFoto }));
+  } catch (e) { res.status(502).json({ error: e.message }); }
+});
+
+// Foto/face do usuario (binario image/jpeg|png; `?formato=json` devolve base64).
+async function enviarFotoUsuario(req, res, idDispositivo, deviceUserId) {
+  try {
+    const row = await idface.buscarFotoUsuario(req.db, idDispositivo, deviceUserId);
+    if (!row) return res.status(404).json({ error: 'foto nao encontrada para este usuario' });
+    if (String(req.query.formato || '').toLowerCase() === 'json') {
+      return res.json({
+        id_dispositivo: row.id_dispositivo, device_user_id: row.device_user_id,
+        nome: row.nome, cpf: row.cpf, registration: row.registration,
+        foto_timestamp: row.foto_timestamp, foto_mime: row.foto_mime,
+        foto_sha256: row.foto_sha256, foto_tamanho: row.foto_tamanho,
+        image: row.foto,
+      });
+    }
+    const buf = Buffer.from(row.foto || '', 'base64');
+    if (!buf.length) return res.status(404).json({ error: 'foto vazia' });
+    const mime = row.foto_mime || 'image/jpeg';
+    const ext = mime === 'image/png' ? 'png' : 'jpg';
+    const base = String(row.dispositivo_serial || row.id_dispositivo || 'idface').replace(/[^A-Za-z0-9._-]+/g, '_');
+    res.setHeader('Content-Type', mime);
+    res.setHeader('Content-Disposition', `inline; filename="face_${base}_${row.device_user_id}.${ext}"`);
+    res.send(buf);
+  } catch (e) { res.status(502).json({ error: e.message }); }
+}
+
+app.get('/api/idface/dispositivos/:id/usuarios/:deviceUserId/foto', async (req, res) => {
+  await enviarFotoUsuario(req, res, req.params.id, req.params.deviceUserId);
 });
 
 app.get('/api/idface/dispositivos/:id/vinculos', async (req, res) => {
@@ -1452,6 +1518,21 @@ app.post('/api/idface/dispositivos/:id/vinculos', async (req, res) => {
 
 // Leitura consolidada para sistemas externos (MultiPonto, Secullum, etc.).
 // Mesma autenticacao do resto: Basic (empresa) + X-Client-DB, ou JWT.
+app.get('/api/idface/usuarios', async (req, res) => {
+  try {
+    const { idDispositivo, documento, limite } = req.query;
+    const comFoto = /^(1|true|sim)$/i.test(String(req.query.comFoto || req.query.foto || ''));
+    res.json(await idface.listarUsuariosTodos(req.db, {
+      idDispositivo: idDispositivo ? Number(idDispositivo) : null,
+      documento: documento || null, comFoto, limite,
+    }));
+  } catch (e) { res.status(502).json({ error: e.message }); }
+});
+
+app.get('/api/idface/usuarios/:idDispositivo/:deviceUserId/foto', async (req, res) => {
+  await enviarFotoUsuario(req, res, req.params.idDispositivo, req.params.deviceUserId);
+});
+
 app.get('/api/idface/marcacoes', async (req, res) => {
   try {
     const { idDispositivo, documento, inicio, fim, limite } = req.query;

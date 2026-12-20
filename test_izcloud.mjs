@@ -101,8 +101,11 @@ async function listarDispositivos() {
     { titulo: 'device_id', valor: (r) => r.device_id, max: 20 },
     { titulo: 'Serial', valor: (r) => r.serial },
     { titulo: 'Marcacoes', valor: (r) => r.marcacoes },
+    { titulo: 'Usuarios', valor: (r) => r.usuarios },
+    { titulo: 'Faces', valor: (r) => r.faces },
     { titulo: 'Pendentes', valor: (r) => r.pendentes },
-    { titulo: 'Ultimo contato', valor: (r) => r.ultimo_contato, max: 19 },
+    { titulo: 'Ultima sync', valor: (r) => r.ultima_sync || '-', max: 19 },
+    { titulo: 'Ultimo contato', valor: (r) => r.ultimo_contato || '-', max: 19 },
   ]);
   return rows;
 }
@@ -137,7 +140,18 @@ async function coletar() {
   console.log('  1) AFD (arquivo do equipamento)');
   console.log('  2) access_logs (marcacoes em tempo real)');
   console.log('  3) usuarios + CPF (snapshot para mapeamento)');
-  const tipoOp = await perguntar('Opcao (1/2/3): ', '1');
+  console.log('  4) sincronizar tudo (usuarios + CPF + fotos/face + AFD)');
+  const tipoOp = await perguntar('Opcao (1/2/3/4): ', '4');
+  if (tipoOp === '4') {
+    const r = await api(`/api/idface/dispositivos/${disp.id}/sincronizar`, { method: 'POST', body: {} });
+    console.log('\nSincronizacao enfileirada:', r.aviso || 'ok');
+    for (const c of r.comandos || []) {
+      console.log(`  #${c.id} ${c.verb || 'POST'} ${c.endpoint} ${c.query_string ? '(' + c.query_string + ')' : ''} body=${c.body}`);
+    }
+    console.log('\nO ciclo roda sozinho no proximo poll (ou o push agenda conforme sync_intervalo).');
+    console.log('Use as opcoes 5/13 para ver marcacoes/usuarios+faces e 6 para o AFD.');
+    return;
+  }
   const tipo = tipoOp === '2' ? 'logs' : tipoOp === '3' ? 'usuarios' : 'afd';
 
   const body = { tipo, formato: disp.portaria || '671' };
@@ -205,6 +219,38 @@ async function baixarArquivoIdface() {
   const nome = path.join(process.cwd(), `AFD_idface_${id}.txt`);
   fs.writeFileSync(nome, buf);
   console.log(`\nSalvo em: ${nome} (${buf.length} bytes)`);
+}
+
+async function verUsuariosIdface() {
+  const dispRows = await listarDispositivos();
+  if (!dispRows.length) return;
+  const dispId = await perguntar('ID do dispositivo (Enter = todos): ', '');
+  const q = new URLSearchParams({ limite: '200' });
+  if (dispId) q.set('idDispositivo', dispId);
+  const usuarios = await api(`/api/idface/usuarios?${q}`);
+  console.log(`\nUsuarios iDFace (${usuarios.length}):`);
+  imprimirTabela(usuarios, [
+    { titulo: 'Disp', valor: (u) => u.id_dispositivo },
+    { titulo: 'device_user_id', valor: (u) => u.device_user_id, max: 16 },
+    { titulo: 'Nome', valor: (u) => u.nome || '-', max: 26 },
+    { titulo: 'registration/PIS', valor: (u) => u.registration || '-' },
+    { titulo: 'CPF', valor: (u) => u.cpf || '-' },
+    { titulo: 'image_ts', valor: (u) => u.image_timestamp || 0 },
+    { titulo: 'Foto', valor: (u) => (Number(u.tem_foto) ? 'sim' : 'nao') },
+    { titulo: 'foto_ts', valor: (u) => u.foto_timestamp || 0 },
+    { titulo: 'sha256', valor: (u) => (u.foto_sha256 || '-').slice(0, 12), max: 14 },
+  ]);
+  if (!usuarios.length) return;
+  const baixar = await perguntar('\nBaixar a foto de qual device_user_id? (Enter = nao): ', '');
+  if (!baixar) return;
+  const alvo = usuarios.find((u) => String(u.device_user_id) === String(baixar));
+  if (!alvo) { console.log('device_user_id nao encontrado.'); return; }
+  const res = await api(`/api/idface/usuarios/${alvo.id_dispositivo}/${alvo.device_user_id}/foto`, { raw: true });
+  const buf = Buffer.from(await res.arrayBuffer());
+  const ext = (res.headers.get('content-type') || '').includes('png') ? 'png' : 'jpg';
+  const nome = path.join(process.cwd(), `face_idface_${alvo.id_dispositivo}_${alvo.device_user_id}.${ext}`);
+  fs.writeFileSync(nome, buf);
+  console.log(`Foto salva em: ${nome} (${buf.length} bytes)`);
 }
 
 async function listarReps() {
@@ -439,6 +485,7 @@ while (true) {
   console.log('10) Cadastrar REP iDClass (REP-C)');
   console.log('11) Ver estado das coletas (NSR, batidas, erro)');
   console.log('12) Ver funcionarios, empregadores e vinculos com REPs');
+  console.log('13) Ver usuarios e faces do iDFace (e baixar foto)');
   console.log('0) Sair');
   const op = await perguntar('Opcao: ', '0');
   try {
@@ -454,6 +501,7 @@ while (true) {
     else if (op === '10') await cadastrarRep();
     else if (op === '11') await verColetas();
     else if (op === '12') await verFuncionarios();
+    else if (op === '13') await verUsuariosIdface();
     else if (op === '0') break;
     else console.log('Opcao invalida.');
   } catch (e) {

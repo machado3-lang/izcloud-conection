@@ -17,6 +17,8 @@ import crypto from 'crypto';
 import { extrairDocumento } from './afd.js';
 
 const TIPOS_BATIDA = new Set(['3', '7']);
+const FOTO_LOTE = Math.max(1, Number(process.env.IDFACE_FOTO_LOTE || 10));
+const SYNC_INTERVALO_PADRAO = Math.max(30, Number(process.env.IDFACE_SYNC_INTERVALO || 300));
 
 export function novoToken() {
   return crypto.randomBytes(24).toString('hex'); // 48 chars
@@ -24,6 +26,12 @@ export function novoToken() {
 
 function soDigitos(v) {
   return String(v || '').replace(/\D/g, '');
+}
+
+function bitLigado(v) {
+  if (Buffer.isBuffer(v)) return v[0] === 1 || v.toString() === '1';
+  if (typeof v === 'boolean') return v;
+  return Number(v) === 1 || String(v) === '1' || /^true$/i.test(String(v));
 }
 
 function docNormalizado(v) {
@@ -148,7 +156,64 @@ export function parseUsuarios(jsonUsers, jsonCUsers = null) {
     registration: u.registration ?? null,
     nome: u.name ?? null,
     cpf: cpfPorUser.get(Number(u.id)) || null,
+    imageTimestamp: u.image_timestamp != null ? Number(u.image_timestamp) : null,
+    lastAccess: u.last_access != null ? Number(u.last_access) : null,
+    userTypeId: u.user_type_id != null ? Number(u.user_type_id) : null,
+    beginTime: u.begin_time != null ? Number(u.begin_time) : null,
+    endTime: u.end_time != null ? Number(u.end_time) : null,
   })).filter((u) => Number.isFinite(u.deviceUserId));
+}
+
+function base64Limpo(v) {
+  return String(v || '').replace(/^data:[^;]+;base64,/i, '').replace(/\s+/g, '');
+}
+
+function mimeDaImagem(buf) {
+  if (!buf || buf.length < 4) return 'application/octet-stream';
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png';
+  return 'application/octet-stream';
+}
+
+// `user_list_images.fcgi?get_timestamp=1` -> [{ deviceUserId, timestamp }]
+export function parseImageInfo(json) {
+  const obj = typeof json === 'string' ? safeJson(json) : json;
+  if (Array.isArray(obj?.image_info)) {
+    return obj.image_info.map((i) => ({
+      deviceUserId: Number(i.user_id ?? i.id),
+      timestamp: Number(i.timestamp || 0),
+    })).filter((i) => Number.isFinite(i.deviceUserId));
+  }
+  if (Array.isArray(obj?.user_ids)) {
+    return obj.user_ids.map((id) => ({ deviceUserId: Number(id), timestamp: 0 }))
+      .filter((i) => Number.isFinite(i.deviceUserId));
+  }
+  return [];
+}
+
+// `user_get_image_list.fcgi` / `user_get_image.fcgi` -> fotos em base64.
+// A imagem vem pronta do equipamento (jpg/png); o iZCloud guarda e repassa.
+export function parseUserImages(json) {
+  const obj = typeof json === 'string' ? safeJson(json) : json;
+  const arr = Array.isArray(obj?.user_images) ? obj.user_images : null;
+  const lista = arr || (obj && obj.image ? [{ id: obj.user_id, timestamp: obj.timestamp, image: obj.image }] : []);
+  const out = [];
+  for (const item of lista) {
+    if (!item || item.error) continue;
+    const id = Number(item.id ?? item.user_id ?? obj?.user_id);
+    const raw = base64Limpo(item.image);
+    if (!Number.isFinite(id) || !raw) continue;
+    const bytes = Buffer.from(raw, 'base64');
+    out.push({
+      deviceUserId: id,
+      timestamp: Number(item.timestamp || obj?.timestamp || 0),
+      image: raw,
+      mime: mimeDaImagem(bytes),
+      sha256: crypto.createHash('sha256').update(bytes).digest('hex'),
+      tamanho: bytes.length,
+    });
+  }
+  return out;
 }
 
 function safeJson(v) {
@@ -175,13 +240,16 @@ export function montarComando(row) {
 
 export async function criarDispositivo(pool, {
   nome, idEquipamento = null, portaria = '671', deviceId = null, serial = null,
+  syncAuto = 1, syncIntervalo = SYNC_INTERVALO_PADRAO,
 } = {}) {
   const token = novoToken();
   const [res] = await pool.query(
     `INSERT INTO idface_dispositivos
-      (token, device_id, serial, nome, id_Equipamento, portaria, ativo, criado_em)
-     VALUES (?,?,?,?,?,?,1,NOW())`,
-    [token, deviceId, serial, nome || 'iDFace', idEquipamento, portaria]
+      (token, device_id, serial, nome, id_Equipamento, portaria, ativo,
+       sync_auto, sync_intervalo, criado_em)
+     VALUES (?,?,?,?,?,?,1,?,?,NOW())`,
+    [token, deviceId, serial, nome || 'iDFace', idEquipamento, portaria,
+      syncAuto ? 1 : 0, Number(syncIntervalo) || SYNC_INTERVALO_PADRAO]
   );
   const [rows] = await pool.query('SELECT * FROM idface_dispositivos WHERE id = ?', [res.insertId]);
   return rows[0];
@@ -193,7 +261,13 @@ export async function listarDispositivos(pool) {
             (SELECT COUNT(*) FROM idface_marcacoes m WHERE m.id_dispositivo = d.id) AS marcacoes,
             (SELECT COUNT(*) FROM idface_comandos c
               WHERE c.id_dispositivo = d.id AND c.status = 'pendente') AS pendentes,
-            (SELECT MAX(m.data_hora) FROM idface_marcacoes m WHERE m.id_dispositivo = d.id) AS ultima_marcacao
+            (SELECT COUNT(*) FROM idface_comandos c
+              WHERE c.id_dispositivo = d.id AND c.status = 'entregue') AS entregues,
+            (SELECT COUNT(*) FROM idface_usuarios u WHERE u.id_dispositivo = d.id) AS usuarios,
+            (SELECT COUNT(*) FROM idface_usuarios u
+              WHERE u.id_dispositivo = d.id AND u.foto IS NOT NULL) AS faces,
+            (SELECT MAX(m.data_hora) FROM idface_marcacoes m WHERE m.id_dispositivo = d.id) AS ultima_marcacao,
+            (SELECT MAX(r.criado_em) FROM idface_resultados r WHERE r.id_dispositivo = d.id) AS ultimo_resultado
        FROM idface_dispositivos d ORDER BY d.id DESC`
   );
   return rows;
@@ -214,8 +288,14 @@ export async function buscarPorToken(pool, token) {
 export async function atualizarDispositivo(pool, id, campos = {}) {
   const cols = [];
   const vals = [];
-  for (const k of ['nome', 'id_Equipamento', 'portaria', 'device_id', 'serial', 'idcloud_code', 'ativo']) {
-    if (campos[k] !== undefined) { cols.push(`${k} = ?`); vals.push(campos[k]); }
+  const norm = { ...campos };
+  if (norm.syncAuto !== undefined && norm.sync_auto === undefined) norm.sync_auto = bitLigado(norm.syncAuto) ? 1 : 0;
+  if (norm.syncIntervalo !== undefined && norm.sync_intervalo === undefined) norm.sync_intervalo = norm.syncIntervalo;
+  if (norm.ativo !== undefined) norm.ativo = bitLigado(norm.ativo) ? 1 : 0;
+  if (norm.sync_auto !== undefined) norm.sync_auto = bitLigado(norm.sync_auto) ? 1 : 0;
+  for (const k of ['nome', 'id_Equipamento', 'portaria', 'device_id', 'serial', 'idcloud_code', 'ativo',
+    'sync_auto', 'sync_intervalo', 'ultima_sync', 'ultimo_erro', 'firmware', 'modelo']) {
+    if (norm[k] !== undefined) { cols.push(`${k} = ?`); vals.push(norm[k]); }
   }
   if (!cols.length) return buscarDispositivo(pool, id);
   vals.push(Number(id));
@@ -244,6 +324,95 @@ export async function enfileirarComando(pool, idDispositivo, {
   );
   const [rows] = await pool.query('SELECT * FROM idface_comandos WHERE id = ?', [res.insertId]);
   return rows[0];
+}
+
+// Monta o ciclo completo de sincronizacao do iDFace (um comando por poll).
+// Ordem: identidade do aparelho -> usuarios/CPF -> lista de fotos (as fotos
+// alteradas sao enfileiradas quando o resultado chega) -> AFD incremental.
+export async function enfileirarCicloSync(pool, dispositivo, { forcar = false } = {}) {
+  if (!dispositivo) throw new Error('dispositivo invalido');
+  if (!forcar && !bitLigado(dispositivo.sync_auto)) return [];
+  const id = Number(dispositivo.id);
+  const comandos = [];
+
+  const faltamDados = !dispositivo.serial || !dispositivo.device_id || !dispositivo.idcloud_code
+    || !dispositivo.firmware;
+  if (faltamDados) {
+    comandos.push(await enfileirarComando(pool, id, {
+      endpoint: 'system_information', body: {},
+    }));
+  }
+
+  comandos.push(await enfileirarComando(pool, id, {
+    endpoint: 'load_objects',
+    body: {
+      object: 'users', limit: 1000, offset: 0,
+      fields: ['id', 'registration', 'name', 'image_timestamp', 'last_access',
+        'user_type_id', 'begin_time', 'end_time'],
+    },
+  }));
+  comandos.push(await enfileirarComando(pool, id, {
+    endpoint: 'load_objects',
+    body: { object: 'c_users', limit: 1000, offset: 0 },
+  }));
+  comandos.push(await enfileirarComando(pool, id, {
+    verb: 'GET', endpoint: 'user_list_images', body: {}, queryString: 'get_timestamp=1',
+  }));
+
+  // AFD incremental pelo ultimo NSR (tipo 3) ja gravado neste dispositivo.
+  let initialNsr = null;
+  try {
+    const [rows] = await pool.query(
+      `SELECT MAX(nsr) AS nsr FROM idface_marcacoes
+        WHERE id_dispositivo = ? AND origem = 'export_afd'`, [id]
+    );
+    const maxNsr = Number(rows?.[0]?.nsr || 0);
+    if (maxNsr > 0) initialNsr = maxNsr + 1;
+  } catch { /* primeira coleta ou tabela antiga: exporta completo */ }
+  const bodyAfd = initialNsr ? { initial_nsr: initialNsr } : {};
+  comandos.push(await enfileirarComando(pool, id, {
+    endpoint: 'export_afd',
+    body: bodyAfd,
+    queryString: String(dispositivo.portaria) === '671' ? 'mode=671' : null,
+  }));
+
+  await pool.query('UPDATE idface_dispositivos SET ultima_sync = NOW() WHERE id = ?', [id]);
+  return comandos;
+}
+
+// Chamado em cada /push: se nao ha comando na fila e o intervalo venceu,
+// enfileira o ciclo automatico. Assim o aparelho so precisa apontar a URL de
+// push para o iZCloud; nao e' necessario disparar coleta manual.
+export async function agendarSyncAutomatica(pool, dispositivo) {
+  if (!dispositivo) return null;
+  if (!bitLigado(dispositivo.sync_auto)) return null;
+  const id = Number(dispositivo.id);
+  try {
+    const [pend] = await pool.query(
+      `SELECT COUNT(*) AS n FROM idface_comandos
+        WHERE id_dispositivo = ? AND status IN ('pendente', 'entregue')`, [id]
+    );
+    if (Number(pend?.[0]?.n || 0) > 0) return null;
+    const [due] = await pool.query(
+      `SELECT (ultima_sync IS NULL OR TIMESTAMPDIFF(SECOND, ultima_sync, NOW()) >= COALESCE(sync_intervalo, ?)) AS due
+         FROM idface_dispositivos WHERE id = ?`, [SYNC_INTERVALO_PADRAO, id]
+    );
+    if (!due.length || !Number(due[0].due)) return null;
+    return await enfileirarCicloSync(pool, dispositivo);
+  } catch {
+    return null;
+  }
+}
+
+export async function listarComandos(pool, idDispositivo, limite = 50) {
+  const [rows] = await pool.query(
+    `SELECT id, verb, endpoint, body, query_string, status, criado_em, entregue_em,
+            concluido_em, erro
+       FROM idface_comandos WHERE id_dispositivo = ?
+      ORDER BY id DESC LIMIT ?`,
+    [Number(idDispositivo), Math.min(Number(limite) || 50, 200)]
+  );
+  return rows;
 }
 
 export async function proximoComando(pool, idDispositivo) {
@@ -293,12 +462,35 @@ export async function concluirComando(pool, idDispositivo, endpoint, erro = null
   return rows[0];
 }
 
+// Evita gravar fotos em base64 duas vezes na auditoria (elas ja ficam em
+// idface_usuarios). Mantem a estrutura e os metadados para diagnostico.
+export function sanitizarRespostaAuditoria(endpoint, response) {
+  const ep = String(endpoint || '');
+  let obj = response;
+  if (typeof obj === 'string') {
+    if (!/^user_get_image/.test(ep)) return obj;
+    obj = safeJson(obj);
+    if (!obj) return `[${String(response).length} bytes omitidos]`;
+  }
+  if (/^user_get_image/.test(ep) && obj && typeof obj === 'object') {
+    const clonar = (item) => {
+      if (!item || typeof item !== 'object') return item;
+      const copia = { ...item };
+      if (typeof copia.image === 'string') {
+        copia.image = `[base64 omitido: ${copia.image.length} chars]`;
+      }
+      if (Array.isArray(copia.user_images)) copia.user_images = copia.user_images.map(clonar);
+      return copia;
+    };
+    return JSON.stringify(clonar(obj));
+  }
+  return typeof response === 'string' ? response : JSON.stringify(response);
+}
+
 export async function registrarResultado(pool, {
   idDispositivo, endpoint, uuid, response = null, erro = null,
 } = {}) {
-  const texto = response == null
-    ? null
-    : (typeof response === 'string' ? response : JSON.stringify(response));
+  const texto = response == null ? null : sanitizarRespostaAuditoria(endpoint, response);
   const [res] = await pool.query(
     `INSERT INTO idface_resultados (id_dispositivo, endpoint, uuid, response, erro, criado_em)
      VALUES (?,?,?,?,?,NOW())`,
@@ -361,12 +553,45 @@ export async function salvarUsuarios(pool, idDispositivo, usuarios = []) {
     if (!u || u.deviceUserId == null) continue;
     await pool.query(
       `INSERT INTO idface_usuarios
-        (id_dispositivo, device_user_id, registration, nome, cpf, atualizado_em)
-       VALUES (?,?,?,?,?,NOW())
+        (id_dispositivo, device_user_id, registration, nome, cpf,
+         image_timestamp, last_access, user_type_id, begin_time, end_time, atualizado_em)
+       VALUES (?,?,?,?,?,?,?,?,?,?,NOW())
        ON DUPLICATE KEY UPDATE
          registration = VALUES(registration), nome = VALUES(nome),
-         cpf = COALESCE(VALUES(cpf), cpf), atualizado_em = NOW()`,
-      [idDispositivo, u.deviceUserId, u.registration ?? null, u.nome ?? null, u.cpf ?? null]
+         cpf = COALESCE(VALUES(cpf), cpf),
+         image_timestamp = COALESCE(NULLIF(VALUES(image_timestamp), 0), image_timestamp),
+         last_access = COALESCE(VALUES(last_access), last_access),
+         user_type_id = VALUES(user_type_id),
+         begin_time = VALUES(begin_time), end_time = VALUES(end_time),
+         atualizado_em = NOW()`,
+      [idDispositivo, u.deviceUserId, u.registration ?? null, u.nome ?? null, u.cpf ?? null,
+        u.imageTimestamp ?? null, u.lastAccess ?? null, u.userTypeId ?? null,
+        u.beginTime ?? null, u.endTime ?? null]
+    );
+    gravadas++;
+  }
+  return gravadas;
+}
+
+// Guarda as fotos (face) enviadas pelo equipamento. A imagem fica no tenant
+// para o sistema de pontos buscar depois; o iZCloud nao cadastra face nenhuma.
+export async function salvarFotosUsuarios(pool, idDispositivo, fotos = []) {
+  let gravadas = 0;
+  for (const f of fotos) {
+    if (!f || f.deviceUserId == null || !f.image) continue;
+    await pool.query(
+      `INSERT INTO idface_usuarios
+        (id_dispositivo, device_user_id, foto, foto_mime, foto_timestamp,
+         foto_sha256, foto_tamanho, foto_atualizada_em, image_timestamp, atualizado_em)
+       VALUES (?,?,?,?,?,?,?,NOW(),?,NOW())
+       ON DUPLICATE KEY UPDATE
+         foto = VALUES(foto), foto_mime = VALUES(foto_mime),
+         foto_timestamp = VALUES(foto_timestamp), foto_sha256 = VALUES(foto_sha256),
+         foto_tamanho = VALUES(foto_tamanho), foto_atualizada_em = NOW(),
+         image_timestamp = COALESCE(NULLIF(VALUES(image_timestamp), 0), image_timestamp),
+         atualizado_em = NOW()`,
+      [idDispositivo, f.deviceUserId, f.image, f.mime || 'image/jpeg',
+        f.timestamp ?? null, f.sha256 || null, f.tamanho ?? null, f.timestamp ?? null]
     );
     gravadas++;
   }
@@ -403,12 +628,61 @@ export async function listarMarcacoes(pool, {
   return rows;
 }
 
-export async function listarUsuarios(pool, idDispositivo) {
+const CAMPOS_USUARIO = `u.id, u.id_dispositivo, u.device_user_id, u.registration, u.nome, u.cpf,
+  u.image_timestamp, u.last_access, u.user_type_id, u.begin_time, u.end_time,
+  u.foto_mime, u.foto_timestamp, u.foto_sha256, u.foto_tamanho,
+  u.foto_atualizada_em, u.atualizado_em, (u.foto IS NOT NULL) AS tem_foto`;
+
+export async function listarUsuarios(pool, idDispositivo, { comFoto = false } = {}) {
+  const campos = comFoto ? `${CAMPOS_USUARIO}, u.foto` : CAMPOS_USUARIO;
   const [rows] = await pool.query(
-    `SELECT * FROM idface_usuarios WHERE id_dispositivo = ? ORDER BY nome ASC`,
+    `SELECT ${campos} FROM idface_usuarios u
+      WHERE u.id_dispositivo = ? ORDER BY u.nome ASC`,
     [Number(idDispositivo)]
   );
   return rows;
+}
+
+// Leitura consolidada para o sistema de pontos: todos os usuarios (ou de um
+// dispositivo) com metadados de CPF/PIS e da foto/face. `comFoto` traz o
+// base64 junto; o binario fica em `buscarFotoUsuario`.
+export async function listarUsuariosTodos(pool, {
+  idDispositivo = null, documento = null, comFoto = false, limite = 1000,
+} = {}) {
+  const campos = comFoto
+    ? `${CAMPOS_USUARIO}, u.foto`
+    : CAMPOS_USUARIO;
+  let sql = `SELECT ${campos},
+                    d.serial AS dispositivo_serial, d.nome AS dispositivo_nome,
+                    d.portaria AS dispositivo_portaria
+               FROM idface_usuarios u
+               JOIN idface_dispositivos d ON d.id = u.id_dispositivo
+              WHERE 1=1`;
+  const params = [];
+  if (idDispositivo) { sql += ' AND u.id_dispositivo = ?'; params.push(Number(idDispositivo)); }
+  if (documento) {
+    const doc = soDigitos(documento);
+    sql += ' AND (u.cpf = ? OR u.registration = ? OR CAST(u.device_user_id AS CHAR) = ?)';
+    params.push(doc, doc, doc);
+  }
+  sql += ' ORDER BY d.id, u.nome LIMIT ?';
+  params.push(Math.min(Number(limite) || 1000, 5000));
+  const [rows] = await pool.query(sql, params);
+  return rows;
+}
+
+export async function buscarFotoUsuario(pool, idDispositivo, deviceUserId) {
+  const [rows] = await pool.query(
+    `SELECT u.id_dispositivo, u.device_user_id, u.nome, u.cpf, u.registration,
+            u.foto, u.foto_mime, u.foto_timestamp, u.foto_sha256, u.foto_tamanho,
+            d.serial AS dispositivo_serial
+       FROM idface_usuarios u
+       JOIN idface_dispositivos d ON d.id = u.id_dispositivo
+      WHERE u.id_dispositivo = ? AND u.device_user_id = ? AND u.foto IS NOT NULL
+      LIMIT 1`,
+    [Number(idDispositivo), Number(deviceUserId)]
+  );
+  return rows[0] || null;
 }
 
 // Vinculo versionado. Fecha o vigente do mesmo device_user_id e abre o novo.
@@ -438,14 +712,58 @@ export async function listarVinculos(pool, idDispositivo) {
   return rows;
 }
 
+// Compara a lista de fotos do equipamento com o que ja esta no tenant e
+// enfileira `user_get_image_list` apenas para quem mudou (em lotes pequenos,
+// para nao estourar o tamanho de resposta do push).
+export async function enfileirarFotosPendentes(pool, idDispositivo, imageInfo = []) {
+  if (!imageInfo.length) return 0;
+  let atuais = [];
+  try {
+    const [rows] = await pool.query(
+      `SELECT device_user_id, foto_timestamp, image_timestamp,
+              (foto IS NOT NULL) AS tem_foto
+         FROM idface_usuarios WHERE id_dispositivo = ?`, [Number(idDispositivo)]
+    );
+    atuais = rows || [];
+  } catch { atuais = []; }
+  const porId = new Map(atuais.map((r) => [Number(r.device_user_id), r]));
+  const pendentes = [];
+  for (const info of imageInfo) {
+    const id = Number(info.deviceUserId);
+    if (!Number.isFinite(id) || !(Number(info.timestamp) > 0)) continue;
+    const atual = porId.get(id);
+    if (atual && Number(atual.tem_foto) === 1
+        && Number(atual.foto_timestamp || 0) === Number(info.timestamp)) continue;
+    pendentes.push(id);
+  }
+  let comandos = 0;
+  for (let i = 0; i < pendentes.length; i += FOTO_LOTE) {
+    const lote = pendentes.slice(i, i + FOTO_LOTE);
+    await enfileirarComando(pool, idDispositivo, {
+      endpoint: 'user_get_image_list', body: { user_ids: lote },
+    });
+    comandos++;
+  }
+  return comandos;
+}
+
 // Processa o `/result` de acordo com o comando que estava pendente. Devolve um
 // resumo para a rota e para os logs. `salvarArquivo` e' injetado para nao
 // acoplar este modulo ao afdStore (e ao filesystem nos testes).
 export async function processarResultado(pool, {
   schema, dispositivo, comando, endpoint, response, erro, salvarArquivo,
 } = {}) {
-  const resumo = { endpoint, marcacoes: 0, usuarios: 0, arquivo: null, sistema: false };
-  if (erro) return resumo;
+  const resumo = {
+    endpoint, marcacoes: 0, usuarios: 0, fotos: 0, fotos_enfileiradas: 0,
+    arquivo: null, sistema: false,
+  };
+  if (erro) {
+    try {
+      await pool.query('UPDATE idface_dispositivos SET ultimo_erro = ? WHERE id = ?',
+        [String(erro).slice(0, 255), dispositivo.id]);
+    } catch { /* auditoria nao pode derrubar o /result */ }
+    return resumo;
+  }
 
   const cmdBody = comando && typeof comando.body === 'string'
     ? safeJson(comando.body) : (comando?.body || {});
@@ -501,16 +819,46 @@ export async function processarResultado(pool, {
     return resumo;
   }
 
-  if (endpoint === 'system_information') {
+  if (endpoint === 'user_list_images') {
+    const info = parseImageInfo(response);
+    resumo.fotos_enfileiradas = await enfileirarFotosPendentes(pool, dispositivo.id, info);
+    return resumo;
+  }
+
+  if (endpoint === 'user_get_image_list') {
+    const fotos = parseUserImages(response);
+    resumo.fotos = await salvarFotosUsuarios(pool, dispositivo.id, fotos);
+    return resumo;
+  }
+
+  if (endpoint === 'user_get_image') {
+    // Resposta single: { timestamp, image } (o user_id vem no comando).
+    let userId = cmdBody?.user_id ?? cmdBody?.userId ?? null;
+    if (userId == null && comando?.query_string) {
+      const qs = new URLSearchParams(String(comando.query_string));
+      userId = qs.get('user_id');
+    }
+    const obj = typeof response === 'string' ? safeJson(response) : response;
+    const fotos = parseUserImages({ ...(obj || {}), user_id: userId != null ? Number(userId) : obj?.user_id });
+    resumo.fotos = await salvarFotosUsuarios(pool, dispositivo.id, fotos);
+    return resumo;
+  }
+
+  if (endpoint === 'system_information' || endpoint === 'get_system_info') {
     const info = typeof response === 'string' ? safeJson(response) : response;
     if (info) {
       await pool.query(
         `UPDATE idface_dispositivos
             SET serial = COALESCE(?, serial),
                 device_id = COALESCE(?, device_id),
-                idcloud_code = COALESCE(?, idcloud_code)
+                idcloud_code = COALESCE(?, idcloud_code),
+                firmware = COALESCE(?, firmware),
+                modelo = COALESCE(?, modelo),
+                ultimo_erro = NULL
           WHERE id = ?`,
-        [info.serial || null, info.device_id || null, info.iDCloud_code || info.idcloud_code || null, dispositivo.id]
+        [info.serial || null, info.device_id || null,
+          info.iDCloud_code || info.idcloud_code || null,
+          info.version || null, info.device_name || info.model || null, dispositivo.id]
       );
       resumo.sistema = true;
     }

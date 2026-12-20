@@ -55,14 +55,23 @@ const dump = {
   c_users: JSON.parse((await call('load_objects', { object: 'c_users', limit: 100, offset: 0 }, session)).body),
   custom_columns: JSON.parse((await call('load_objects', { object: 'custom_columns', limit: 100, offset: 0 }, session)).body),
   access_logs: JSON.parse((await call('load_objects', { object: 'access_logs', limit: 1000, offset: 0 }, session)).body),
+  user_list_images: JSON.parse((await call('user_list_images', {}, session, 'get_timestamp=1')).body),
   afd_595: (await call('export_afd', {}, session)).body,
   afd_671: (await call('export_afd', {}, session, 'mode=671')).body,
 };
+if (/^(1|true|sim)$/i.test(String(process.env.IDFACE_DUMP_FOTOS || ''))) {
+  const info = dump.user_list_images?.image_info || [];
+  if (info.length) {
+    dump.user_images = JSON.parse((await call('user_get_image_list',
+      { user_ids: info.slice(0, 20).map((i) => i.user_id) }, session)).body);
+  }
+}
 
 const nome = `idface_dump_${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
 fs.writeFileSync(nome, JSON.stringify(dump, null, 2), 'utf-8');
 console.log('dump salvo:', nome);
 console.log('users:', dump.users.users?.length ?? 0,
   'c_users:', dump.c_users.c_users?.length ?? 0,
-  'access_logs:', dump.access_logs.access_logs?.length ?? 0);
+  'access_logs:', dump.access_logs.access_logs?.length ?? 0,
+  'fotos:', dump.user_list_images?.image_info?.length ?? 0);
 console.log('AFD 595/671 bytes:', dump.afd_595.length, '/', dump.afd_671.length);

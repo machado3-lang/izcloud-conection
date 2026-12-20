@@ -1,0 +1,194 @@
+# iDFace no modo ponto (push) — sincronização e ponte para o sistema de pontos
+
+> Atualizado em 20/12/2026.
+
+## 1. Papel do iZCloud
+
+O iZCloud é **coletor + repositório + ponte**:
+
+```text
+iDFace (modo ponto)
+   │  push HTTPS de saída (o aparelho busca comandos)
+   ▼
+iZCloud (Railway)
+   ├─ fila de comandos e resultados (auditoria)
+   ├─ usuários + CPF/PIS + foto/face (timestamp, hash, base64)
+   ├─ marcações (AFD 595/671 e access_logs)
+   ├─ AFD bruto salvo em data/afd/<schema>/
+   └─ API para o sistema de pontos (MultiPonto / sistema próprio)
+```
+
+O iZCloud **não cadastra faces** nem envia usuários/biometria para o iDFace.
+Ele apenas guarda e disponibiliza o que o equipamento entrega (incluindo a foto
+usada no reconhecimento facial), para o sistema de pontos consumir.
+
+## 2. Configuração do push no iDFace
+
+1. Criar o dispositivo no iZCloud (`POST /api/idface/dispositivos`), que
+   devolve `push_base`:
+
+   ```text
+   https://SEU_HOST/api/idface/<schema>/<token>
+   ```
+
+2. No iDFace (ou pelo script `config_idface_push.mjs`), gravar
+   `push_server.push_remote_address` com esse **base** (sem `/push`):
+
+   ```bash
+   node config_idface_push.mjs 192.168.100.138 https://SEU_HOST/api/idface/tenant_0001/TOKEN --period=10
+   ```
+
+   - O firmware acrescenta `/push` e `/result` sozinho.
+   - **Não** enviar `push_attributes` no firmware 6.26.4 (campo não existe).
+   - Para produção, `--period=60` ou `--period=300`; para teste, `--period=10`.
+   - O `push_remote_address` é uma URL/domínio; não precisa de IP fixo nem VPS.
+
+3. No próximo poll o equipamento já aparece com `ultimo_contato`, `device_id`,
+   `usuarios`, `faces` e `marcacoes` na listagem
+   (`GET /api/idface/dispositivos`).
+
+## 3. Sincronização automática (push)
+
+Em cada `GET /api/idface/<schema>/<token>/push`, o iZCloud:
+
+1. valida o token e o `deviceId` (BIGINT comparado como texto);
+2. registra `ultimo_contato`/`uuid`;
+3. se **não há comando pendente/entregue** e o intervalo `sync_intervalo`
+   venceu, enfileira um ciclo automático (`sync_auto = 1` por padrão);
+4. entrega **um comando por poll** (formato single validado no iDFace real).
+
+Ordem do ciclo automático:
+
+1. `system_information` — apenas se faltar `serial`, `device_id`,
+   `iDCloud_code` ou `firmware`;
+2. `load_objects users` — snapshot de usuários (sem senhas/hashes);
+3. `load_objects c_users` — CPF (tabela customizada do iDFace);
+4. `user_list_images` (`GET`, `queryString: get_timestamp=1`) — lista de fotos;
+5. `export_afd` — AFD incremental (`initial_nsr = maior NSR tipo 3 + 1`; se não
+   houver, completo). Formato `671` usa `queryString: mode=671`; `595` não usa
+   `queryString`;
+6. ao receber o resultado de `user_list_images`, o iZCloud compara os
+   timestamps com os já gravados e enfileira `user_get_image_list` **somente
+   para fotos novas/alteradas**, em lotes (`IDFACE_FOTO_LOTE`, padrão 10).
+
+O ciclo pode ser disparado manualmente:
+
+```text
+POST /api/idface/dispositivos/:id/sincronizar
+GET  /api/idface/dispositivos/:id/comandos?limite=50
+```
+
+Controle por dispositivo (`PUT /api/idface/dispositivos/:id`):
+
+```json
+{ "sync_auto": 1, "sync_intervalo": 300 }
+```
+
+`coletar` continua disponível para comandos avulsos:
+
+```text
+POST /api/idface/dispositivos/:id/coletar
+  { "tipo": "afd" | "logs" | "usuarios", "modo": "completo" | "nsr" | "data" }
+```
+
+## 4. Informações da face (sem cadastro de faces no iZCloud)
+
+O iDFace usa a **foto do usuário** no reconhecimento facial. O iZCloud guarda
+essa foto em `idface_usuarios`:
+
+| Coluna | Conteúdo |
+|---|---|
+| `image_timestamp` | `users.image_timestamp` (0 = sem imagem) |
+| `foto` | imagem em base64 (sem prefixo `data:`) |
+| `foto_mime` | `image/jpeg` ou `image/png` |
+| `foto_timestamp` | timestamp da foto no equipamento |
+| `foto_sha256` | SHA-256 dos bytes da imagem (deduplicação/verificação) |
+| `foto_tamanho` | tamanho em bytes |
+| `foto_atualizada_em` | quando o iZCloud recebeu/atualizou |
+
+Também ficam `registration` (PIS/matrícula), `cpf` (de `c_users`), `nome`,
+`last_access`, `user_type_id`, `begin_time`, `end_time`.
+
+A auditoria (`idface_resultados`) grava a resposta de `user_get_image_list`
+**sem repetir o base64 da imagem** (só metadados), evitando duplicar o volume.
+
+> **Limite do firmware:** a API oficial não expõe download do *template*
+> facial cadastrado (`face_template_enroll/extract/match` trabalham com
+> imagem/template extraído, não com o template já salvo no aparelho). O que o
+> iDFace entrega para leitura é a **foto** do usuário e o `image_timestamp`.
+> Se o equipamento estiver com `keep_user_image=0`, a foto é removida após o
+> cadastro facial e só resta o timestamp/indicação de imagem.
+
+### 4.1 API de leitura para o sistema de pontos
+
+Autenticação igual ao resto do iZCloud: JWT `Bearer` ou Basic da empresa +
+`X-Client-DB: tenant_0001`.
+
+```text
+GET /api/idface/usuarios?idDispositivo=&documento=&limite=&comFoto=0|1
+GET /api/idface/usuarios/:idDispositivo/:deviceUserId/foto
+GET /api/idface/usuarios/:idDispositivo/:deviceUserId/foto?formato=json
+GET /api/idface/dispositivos/:id/usuarios?comFoto=0|1
+GET /api/idface/dispositivos/:id/usuarios/:deviceUserId/foto
+```
+
+- `comFoto=1` inclui `foto` (base64) na listagem; por padrão só metadados
+  (`tem_foto`, `foto_timestamp`, `foto_sha256`, `foto_tamanho`, `foto_mime`).
+- O endpoint `/foto` devolve `image/jpeg` ou `image/png` direto; com
+  `?formato=json` devolve `{ image, foto_timestamp, foto_sha256, ... }`.
+- `GET /api/idface/marcacoes` e `GET /api/idface/arquivos` continuam sendo a
+  leitura das marcações e do AFD bruto.
+
+Exemplo:
+
+```bash
+curl "https://SEU_HOST/api/idface/usuarios?idDispositivo=1" \
+  -u "empresa:senha" -H "X-Client-DB: tenant_0001"
+
+curl -o face.jpg "https://SEU_HOST/api/idface/usuarios/1/70175681172/foto" \
+  -u "empresa:senha" -H "X-Client-DB: tenant_0001"
+```
+
+## 5. Roteiro de teste com o equipamento real
+
+Equipamento de homologação: `192.168.100.138:80` (`admin/admin`), firmware
+6.26.4, `device_id=4408801109364847`, serial `0M0200/02506F`.
+
+1. Ligar o iDFace na mesma rede e confirmar:
+   ```bash
+   node test_idface.mjs 192.168.100.138
+   ```
+   O diagnóstico mostra usuários, `image_timestamp`, `user_list_images` e
+   tamanho das fotos (somente leitura).
+2. Criar o dispositivo no iZCloud (guia `test_izcloud.mjs`, opção 3).
+3. Apontar o push do iDFace para o `push_base` (script `config_idface_push.mjs`).
+   Para teste use `--period=10`.
+4. No guia `test_izcloud.mjs`:
+   - opção 2 lista dispositivos (`Usuarios`, `Faces`, `Ultima sync`, contato);
+   - opção 4 → **4) sincronizar tudo** enfileira o ciclo completo (ou aguarde o
+     ciclo automático);
+   - opção 13 mostra usuários/CPF/faces e permite baixar uma foto;
+   - opção 5 mostra as marcações; opção 6 baixa o AFD bruto.
+5. No Railway, conferir os logs:
+   ```text
+   [idface] sync automatico do dispositivo 1: 4 comando(s)
+   [idface] resultado disp=1 endpoint=load_objects marcacoes=0 usuarios=65 fotos=0 ...
+   [idface] resultado disp=1 endpoint=user_get_image_list ... fotos=10
+   [idface] resultado disp=1 endpoint=export_afd ... marcacoes=... arquivo=...
+   ```
+6. Opcionalmente, registrar uma marcação no iDFace e repetir a coleta para ver
+   o NSR subir e o AFD incremental trazer só o que mudou.
+
+## 6. Pontos de atenção
+
+- O iDFace precisa alcançar o iZCloud por HTTPS válido; `izcloud.com.br` /
+  Railway servem. O caminho precisa ser a base com schema e token.
+- `push_request_timeout` recomendado: `60000` (AFD completo pode demorar).
+- Cada poll executa no máximo um comando; o ciclo leva vários polls. Com
+  `push_request_period=10` o ciclo completo roda em ~1 minuto; com `300`, pode
+  levar dezenas de minutos (normal para produção).
+- Fotos ficam no MySQL do tenant (não dependem do volume do AFD). O AFD bruto
+  ainda depende de volume em `/app/data/afd` na Railway.
+- O `users.id` do iDFace é o documento que sai no AFD (`registration` e
+  `c_users.cpf` são separados); o vínculo versionado `idface_vinculos` existe
+  para não perder marcações se o usuário for recriado.

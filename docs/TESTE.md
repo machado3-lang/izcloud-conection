@@ -26,12 +26,16 @@ mostra a lista e pede para escolher. No fim, aparece o menu:
 1) Status do iZCloud
 2) Listar dispositivos iDFace
 3) Criar dispositivo iDFace (mostra URL de push)
-4) Disparar coleta iDFace (AFD / logs / usuarios)
+4) Disparar coleta iDFace (AFD / logs / usuarios / sincronizar tudo)
 5) Ver marcacoes do iDFace
 6) Baixar AFD bruto do iDFace
 7) Listar REPs iDClass
 8) Baixar AFD do iDClass (completo / NSR / data)
 9) Listar/baixar arquivos AFD salvos
+10) Cadastrar REP iDClass (REP-C)
+11) Ver estado das coletas (NSR, batidas, erro)
+12) Ver funcionarios, empregadores e vinculos com REPs
+13) Ver usuarios e faces do iDFace (e baixar foto)
 0) Sair
 ```
 
@@ -85,8 +89,15 @@ Escolha o dispositivo e:
 - **AFD completo** — baixa o arquivo do equipamento (recomendado para o primeiro teste).
 - **access_logs** — marcações em tempo real.
 - **usuarios** — snapshot de `users` + CPF de `c_users` (para mapeamento).
+- **sincronizar tudo** — enfileira o ciclo completo: usuários, CPF
+  (`c_users`), fotos/face (`user_list_images` + `user_get_image_list`) e AFD
+  incremental. O push também agenda esse ciclo sozinho quando `sync_intervalo`
+  vence.
 
 O comando fica na fila. O iDFace executa no próximo poll (10s no teste).
+
+> Detalhes do push, da foto/face e do contrato para o sistema de pontos:
+> [`IDFACE-PONTO.md`](IDFACE-PONTO.md).
 
 ## 6. Ver as marcações (opção 5)
 
@@ -184,6 +195,8 @@ e termina com a linha tipo 9 (trailer).
 | Coleta não chega | O iDFace está com `push_request_period` correto? A URL é HTTPS válida? |
 | AFD bruto some após deploy | No Railway, anexe um volume em `/app/data/afd` (ou use `IZCLOUD_AFD_DIR`) |
 | Marcações duplicadas | Você coletou AFD **e** `access_logs`; o campo `origem` separa as duas fontes |
+| Push não chega / nenhum usuário | A `push_remote_address` tem o `push_base` (com schema e token, sem `/push`)? O iDFace alcança HTTPS? |
+| Fotos não aparecem | `image_timestamp` dos usuários é > 0? Rode a opção 13 / `GET /api/idface/usuarios` |
 
 ## O que ainda não existe
 

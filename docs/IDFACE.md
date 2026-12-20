@@ -540,3 +540,25 @@ curl -o AFD_data.txt ".../api/afd/download?idEquipamento=123&modo=data&dataInici
 
 > Para 671 use `formato=671`; o arquivo vem bruto do REP (com CRC). O gerador
 > legado `POST /api/afd/export` só monta 1510.
+
+## 9. Sincronização automática e foto/face no iDFace (20/12/2026)
+
+- O push agora agenda sozinho um **ciclo de sincronização** quando não há
+  comando na fila e o `sync_intervalo` do dispositivo venceu (`sync_auto=1`,
+  padrão 300s). Ordem: `system_information` (se faltar identidade) →
+  `load_objects users` → `load_objects c_users` → `user_list_images` →
+  `export_afd` incremental (maior NSR tipo 3 + 1, `mode=671` em queryString) →
+  `user_get_image_list` em lotes só para fotos novas/alteradas.
+- **Foto/face:** `idface_usuarios` ganhou `image_timestamp`, `last_access`,
+  `foto` (base64), `foto_mime`, `foto_timestamp`, `foto_sha256`,
+  `foto_tamanho`, `foto_atualizada_em`. O iZCloud não cadastra face; só
+  armazena e repassa a foto/timestamp do equipamento.
+- **API para o sistema de pontos:**
+  `GET /api/idface/usuarios` (filtros `idDispositivo`, `documento`, `comFoto`),
+  `GET /api/idface/usuarios/:idDispositivo/:deviceUserId/foto`
+  (`?formato=json` para base64), além de `GET /api/idface/marcacoes` e
+  `GET /api/idface/arquivos`.
+- **Gestão:** `POST /api/idface/dispositivos/:id/sincronizar`,
+  `GET /api/idface/dispositivos/:id/comandos`, e
+  `PUT /api/idface/dispositivos/:id` aceita `sync_auto`/`sync_intervalo`.
+- Detalhes e roteiro de teste: [`IDFACE-PONTO.md`](IDFACE-PONTO.md).

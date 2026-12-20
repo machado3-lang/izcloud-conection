@@ -214,6 +214,12 @@ CREATE TABLE IF NOT EXISTS idface_dispositivos (
   id_Equipamento BIGINT,                -- vinculo opcional com equipamentos (mesma empresa)
   portaria CHAR(4) DEFAULT '671',       -- '595' (PIS/1510-like) ou '671' (CPF)
   ativo BIT DEFAULT 1,
+  sync_auto BIT DEFAULT 1,              -- 1 = agenda ciclo de sync no poll do push
+  sync_intervalo INT DEFAULT 300,       -- segundos entre ciclos automaticos
+  ultima_sync DATETIME,                 -- inicio do ultimo ciclo automatico
+  ultimo_erro VARCHAR(255),
+  firmware VARCHAR(32),
+  modelo VARCHAR(64),
   ultimo_contato DATETIME,
   ultimo_uuid VARCHAR(64),
   criado_em DATETIME,
@@ -279,6 +285,20 @@ CREATE TABLE IF NOT EXISTS idface_usuarios (
   registration VARCHAR(32),
   nome VARCHAR(120),
   cpf VARCHAR(20),
+  image_timestamp BIGINT,               -- users.image_timestamp (0 = sem imagem)
+  last_access BIGINT,
+  user_type_id INT,
+  begin_time BIGINT,
+  end_time BIGINT,
+  -- Foto/face cadastrada no equipamento (base64 sem prefixo data:).
+  -- O iDFace usa a foto para o reconhecimento facial; o iZCloud so guarda
+  -- como ponte para o sistema de pontos, sem cadastrar faces aqui.
+  foto LONGTEXT,
+  foto_mime VARCHAR(32),
+  foto_timestamp BIGINT,                -- timestamp da foto no equipamento
+  foto_sha256 CHAR(64),
+  foto_tamanho INT,
+  foto_atualizada_em DATETIME,
   atualizado_em DATETIME,
   UNIQUE KEY uq_user (id_dispositivo, device_user_id)
 );

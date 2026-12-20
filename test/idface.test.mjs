@@ -3,6 +3,8 @@
 import assert from 'node:assert/strict';
 import {
   parseAfdIdface, parseAccessLogs, parseUsuarios, montarComando, processarResultado,
+  parseImageInfo, parseUserImages, sanitizarRespostaAuditoria,
+  enfileirarCicloSync, agendarSyncAutomatica,
 } from '../idface.js';
 
 const afd595 = [
@@ -134,6 +136,167 @@ console.log('8) /result de load_objects access_logs e users+c_users');
     response: { users: [{ id: 70175681172, registration: '02613449424', name: 'ANTONIO' }] },
   });
   assert.equal(users.usuarios, 1);
+}
+
+console.log('9) users: metadados da face (image_timestamp) e acesso');
+{
+  const u = parseUsuarios({
+    users: [{
+      id: 70175681172, registration: '02613449424', name: 'ANTONIO',
+      image_timestamp: 1793888404, last_access: 1793875500, user_type_id: 0,
+    }],
+  });
+  assert.equal(u[0].imageTimestamp, 1793888404);
+  assert.equal(u[0].lastAccess, 1793875500);
+}
+
+console.log('10) user_list_images e user_get_image_list (foto/face)');
+{
+  const info = parseImageInfo({
+    image_info: [{ user_id: 1, timestamp: 500 }, { user_id: 2, timestamp: 600 }],
+  });
+  assert.equal(info.length, 2);
+  assert.equal(info[1].deviceUserId, 2);
+
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46]);
+  const fotos = parseUserImages({
+    user_images: [
+      { id: 2, timestamp: 600, image: jpeg.toString('base64') },
+      { id: 3, error: { code: 1, message: 'User does not exist' } },
+    ],
+  });
+  assert.equal(fotos.length, 1);
+  assert.equal(fotos[0].deviceUserId, 2);
+  assert.equal(fotos[0].mime, 'image/jpeg');
+  assert.equal(fotos[0].tamanho, jpeg.length);
+  assert.equal(fotos[0].sha256.length, 64);
+}
+
+console.log('11) /result de user_list_images enfileira fotos so de quem mudou');
+{
+  const inseridos = [];
+  let seq = 0;
+  const pool = {
+    query: async (sql, params = []) => {
+      if (/SELECT device_user_id, foto_timestamp/.test(sql)) {
+        return [[
+          { device_user_id: 1, foto_timestamp: 500, image_timestamp: 500, tem_foto: 1 },
+          { device_user_id: 2, foto_timestamp: null, image_timestamp: 0, tem_foto: 0 },
+        ]];
+      }
+      if (/INSERT INTO idface_comandos/.test(sql)) {
+        const id = ++seq;
+        inseridos.push({ id, sql, params });
+        return [{ insertId: id }];
+      }
+      if (/SELECT \* FROM idface_comandos WHERE id = \?/.test(sql)) {
+        const achado = inseridos.find((x) => x.id === Number(params[0]));
+        return [achado ? {
+          id: achado.id, endpoint: 'user_get_image_list', body: achado.params[3],
+        } : {}];
+      }
+      if (/SELECT COUNT|SHOW TABLES/.test(sql)) return [[{ n: 0 }]];
+      return [{ insertId: 1 }];
+    },
+  };
+  const r = await processarResultado(pool, {
+    schema: 'tenant_0001',
+    dispositivo: { id: 9, portaria: '671' },
+    comando: { endpoint: 'user_list_images', body: '{}', query_string: 'get_timestamp=1' },
+    endpoint: 'user_list_images',
+    response: {
+      image_info: [
+        { user_id: 1, timestamp: 500 },
+        { user_id: 2, timestamp: 600 },
+        { user_id: 3, timestamp: 700 },
+      ],
+    },
+  });
+  assert.equal(r.fotos_enfileiradas, 1);
+  assert.equal(inseridos.length, 1);
+  assert.deepEqual(JSON.parse(inseridos[0].params[3]).user_ids, [2, 3]);
+}
+
+console.log('12) /result de user_get_image_list grava a foto base64');
+{
+  const inserts = [];
+  const pool = {
+    query: async (sql, params = []) => {
+      if (/INSERT INTO idface_usuarios/.test(sql)) { inserts.push(params); return [{ insertId: 1 }]; }
+      return [{ insertId: 1 }];
+    },
+  };
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+  const r = await processarResultado(pool, {
+    schema: 'tenant_0001',
+    dispositivo: { id: 9, portaria: '671' },
+    comando: { endpoint: 'user_get_image_list', body: '{"user_ids":[2]}' },
+    endpoint: 'user_get_image_list',
+    response: {
+      user_images: [{ id: 2, timestamp: 600, image: jpeg.toString('base64') }],
+    },
+  });
+  assert.equal(r.fotos, 1);
+  assert.equal(inserts.length, 1);
+  assert.equal(inserts[0][1], 2);
+  assert.equal(inserts[0][2], jpeg.toString('base64'));
+  assert.equal(inserts[0][3], 'image/jpeg');
+}
+
+console.log('13) auditoria nao duplica base64 das fotos');
+{
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 9, 9, 9]);
+  const texto = sanitizarRespostaAuditoria('user_get_image_list', JSON.stringify({
+    user_images: [{ id: 2, timestamp: 600, image: jpeg.toString('base64') }],
+  }));
+  assert.ok(texto.includes('base64 omitido'));
+  assert.ok(!texto.includes(jpeg.toString('base64')));
+  assert.ok(texto.includes('"id":2'));
+}
+
+console.log('14) ciclo automatico: ordem e AFD incremental por NSR');
+{
+  const comandos = [];
+  let seq = 0;
+  const pool = {
+    query: async (sql, params = []) => {
+      if (/INSERT INTO idface_comandos/.test(sql)) {
+        const id = ++seq;
+        comandos.push({ id, endpoint: params[2], body: params[3], query: params[4] });
+        return [{ insertId: id }];
+      }
+      if (/SELECT id, verb, endpoint, body/.test(sql)) {
+        return [comandos.slice().reverse().map((c) => ({
+          id: c.id, verb: 'POST', endpoint: c.endpoint, body: c.body,
+          query_string: c.query, status: 'pendente',
+        }))];
+      }
+      if (/SELECT \* FROM idface_comandos WHERE id = \?/.test(sql)) {
+        const c = comandos.find((x) => x.id === Number(params[0]));
+        return [[{
+          id: c.id, verb: 'POST', endpoint: c.endpoint, body: c.body,
+          query_string: c.query, status: 'pendente',
+        }]];
+      }
+      if (/SELECT MAX\(nsr\)/.test(sql)) return [[{ nsr: 10 }]];
+      if (/SELECT COUNT\(\*\) AS n FROM idface_comandos/.test(sql)) return [[{ n: 0 }]];
+      if (/SELECT \(ultima_sync IS NULL/.test(sql)) return [[{ due: 1 }]];
+      return [{ insertId: 1 }];
+    },
+  };
+  const disp = {
+    id: 9, portaria: '671', sync_auto: 1, serial: '0M0200/02506F',
+    device_id: '4408801109364847', idcloud_code: '64484912', firmware: '6.26.4',
+  };
+  const lista = await enfileirarCicloSync(pool, disp);
+  assert.deepEqual(lista.map((c) => c.endpoint),
+    ['load_objects', 'load_objects', 'user_list_images', 'export_afd']);
+  const afd = comandos.find((c) => c.endpoint === 'export_afd');
+  assert.equal(afd.query, 'mode=671');
+  assert.deepEqual(JSON.parse(afd.body), { initial_nsr: 11 });
+
+  const auto = await agendarSyncAutomatica(pool, disp);
+  assert.ok(Array.isArray(auto));
 }
 
 console.log('\nRESULTADO: TODOS OS TESTES DO IDFACE PASSARAM');
