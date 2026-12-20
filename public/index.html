@@ -73,6 +73,10 @@ body {
 .emp-select { max-width: 280px; }
 .emp-pill { padding: 0.3rem 0.7rem; border-radius: var(--radius-full); font-size: 0.78rem; background: rgba(14,165,233,0.15); color: var(--accent-primary); }
 .emp-pill.muted { background: rgba(255,255,255,0.05); color: var(--text-secondary); }
+.emp-pill.clickable { border: 1px solid rgba(14,165,233,0.25); cursor: pointer; display: inline-flex; align-items: center; gap: 0.35rem; }
+.emp-pill.clickable:hover { background: rgba(14,165,233,0.25); color: var(--text-primary); }
+.emp-pill.clickable::after { content: '▾'; font-size: 0.7rem; opacity: 0.85; }
+.emp-pill.clickable.open::after { content: '▴'; }
 
 .sidebar {
   width: 260px; flex-shrink: 0; background: var(--glass-bg);
@@ -277,7 +281,7 @@ select.form-input option { background: var(--bg-secondary); color: var(--text-pr
       <button class="btn-ghost" id="emp_new" type="button">+ Nova</button>
     </div>
     <div class="spacer"></div>
-    <div id="top_perfil" class="emp-pill muted">—</div>
+    <div id="top_perfil" class="emp-pill muted" role="button" tabindex="0" title="Clique para ver/editar os dados da empresa">—</div>
     <button class="nav-item" id="logout" style="padding:.6rem 1rem;"><span id="ni-out"></span> Sair</button>
   </header>
 
@@ -296,7 +300,7 @@ select.form-input option { background: var(--bg-secondary); color: var(--text-pr
 
     <main class="main-content">
       <!-- Cartao da empresa (bem visivel acima) -->
-      <div id="empCard" class="glass-card"></div>
+      <div id="empCard" class="glass-card hidden"></div>
 
       <div class="header">
         <div>
@@ -474,20 +478,6 @@ select.form-input option { background: var(--bg-secondary); color: var(--text-pr
       <!-- AFD -->
       <section data-pane="afd" class="hidden fade-in">
         <div class="glass-card">
-          <h3><span id="h-sync"></span> Sincronizar AFD (nuvem ← REP)</h3>
-          <div class="row">
-            <div><label class="fld">REP (IP)</label><input id="a_ip" class="form-input" placeholder="192.168.100.132" /></div>
-            <div><label class="fld">Porta</label><input id="a_porta" class="form-input" value="443" /></div>
-            <div><label class="fld">Usuário REP</label><input id="a_user" class="form-input" value="admin" /></div>
-            <div><label class="fld">Senha REP</label><input id="a_pass" type="password" class="form-input" value="admin" /></div>
-          </div>
-          <div class="row">
-            <div><label class="fld">id_Equipamento</label><input id="a_eqp" type="number" class="form-input" placeholder="1" /></div>
-            <div><label class="fld">Modo</label><select id="a_mode" class="form-input"><option value="1510">1510</option><option value="671">671</option></select></div>
-          </div>
-          <button class="btn-primary" id="a_sync" style="margin-top:14px;">Sincronizar agora</button>
-        </div>
-        <div class="glass-card" style="margin-top:1.5rem;">
           <h3><span id="h-exp"></span> Exportar AFD por período (download)</h3>
           <p class="muted" style="margin-bottom:12px;">Escolha o <b>empregador</b> e o <b>REP</b>. O <b>formato</b> (portaria) e o <b>serial</b> vêm do cadastro do REP; o arquivo é baixado como <code>AFD&lt;serial&gt;&lt;AAAAMMDD&gt;&lt;HHMM&gt;.txt</code>.</p>
           <div class="row">
@@ -501,6 +491,21 @@ select.form-input option { background: var(--bg-secondary); color: var(--text-pr
             <div><label class="fld">Serial (do REP)</label><input id="e_serial" class="form-input" readonly placeholder="definido pelo REP" /></div>
             <div><button class="btn-primary" id="e_exp">Exportar</button></div>
           </div>
+        </div>
+        <div class="glass-card" style="margin-top:1.5rem;">
+          <h3><span id="h-sync"></span> Sincronizar AFD (nuvem ← REP)</h3>
+          <p class="muted" style="margin-bottom:12px;">Busca o AFD direto do REP por IP/porta (funciona na mesma rede do servidor; no modo <b>rep_empurra</b> a coleta é automática pelo canal iDCloud).</p>
+          <div class="row">
+            <div><label class="fld">REP (IP)</label><input id="a_ip" class="form-input" placeholder="192.168.100.132" /></div>
+            <div><label class="fld">Porta</label><input id="a_porta" class="form-input" value="443" /></div>
+            <div><label class="fld">Usuário REP</label><input id="a_user" class="form-input" value="admin" /></div>
+            <div><label class="fld">Senha REP</label><input id="a_pass" type="password" class="form-input" value="admin" /></div>
+          </div>
+          <div class="row">
+            <div><label class="fld">id_Equipamento</label><input id="a_eqp" type="number" class="form-input" placeholder="1" /></div>
+            <div><label class="fld">Modo</label><select id="a_mode" class="form-input"><option value="1510">1510</option><option value="671">671</option></select></div>
+          </div>
+          <button class="btn-primary" id="a_sync" style="margin-top:14px;">Sincronizar agora</button>
         </div>
         <div class="glass-card" style="margin-top:1.5rem;">
           <h3><span id="h-import"></span> Importar arquivo AFD (iDClass ou iDFace)</h3>
@@ -824,16 +829,25 @@ function renderEmpresaBar() {
 }
 function renderEmpCard() {
   const card = $('empCard');
+  const top = $('top_perfil');
   const e = EMPRESAS.find(x => x.schema === EMP_SCHEMA);
   if (!e) {
+    card.classList.remove('hidden');
     card.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;">
       <div><div class="ec-nome">Nenhuma empresa selecionada</div><div class="muted" style="margin-top:.4rem;">Cadastre a primeira empresa para começar.</div></div>
       <button class="btn-primary" id="emp_first">Cadastrar empresa</button></div>`;
     $('emp_first').onclick = () => abrirEmpModal(null);
-    $('top_perfil').textContent = '—'; $('top_perfil').className = 'emp-pill muted';
+    top.textContent = '—'; top.className = 'emp-pill muted clickable'; top.classList.remove('open');
+    top.title = 'Clique para ver/editar os dados da empresa';
     return;
   }
-  $('top_perfil').textContent = (e.razao_social || e.nome_empresa || e.schema); $('top_perfil').className = 'emp-pill';
+  // O cartao com os dados da empresa fica oculto por padrao; abre ao clicar
+  // no nome selecionado no topo (top_perfil).
+  card.classList.add('hidden');
+  top.textContent = (e.razao_social || e.nome_empresa || e.schema);
+  top.className = 'emp-pill clickable';
+  top.classList.remove('open');
+  top.title = 'Clique para ver/editar os dados da empresa';
   card.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;flex-wrap:wrap;">
       <div>
         <div class="ec-nome">${e.razao_social || e.nome_empresa || '—'}</div>
@@ -851,6 +865,16 @@ function renderEmpCard() {
     <div class="muted" style="margin-top:.6rem;font-size:.8rem;">Esta é a conta/empresa do iZCloud. Os empregadores (CNPJ/CPF) ficam na aba <b>Empregadores</b>.</div>`;
   $('emp_edit').onclick = () => abrirEmpModal(e);
 }
+$('top_perfil').onclick = () => {
+  const card = $('empCard');
+  const top = $('top_perfil');
+  if (!EMPRESAS.some(x => x.schema === EMP_SCHEMA)) { card.classList.remove('hidden'); return; }
+  card.classList.toggle('hidden');
+  top.classList.toggle('open', !card.classList.contains('hidden'));
+};
+$('top_perfil').onkeydown = (ev) => {
+  if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); $('top_perfil').click(); }
+};
 
 function abrirEmpModal(e) {
   const editando = !!e;
