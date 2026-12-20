@@ -361,6 +361,7 @@ const TENANT_EXTRAS = {
     serial VARCHAR(32),
     idcloud_code VARCHAR(32),
     nome VARCHAR(100),
+    id_Empregador INT,
     id_Equipamento BIGINT,
     portaria CHAR(4) DEFAULT '671',
     ativo BIT DEFAULT 1,
@@ -521,6 +522,7 @@ export async function aplicarMigracoesTenant(schema) {
     ['equip_pessoa', 'UltimoEnvio', 'DATETIME'],
     ['empregadores', 'DataAtualizacao', 'DATETIME'],
     ['equipamentos', 'TipoEquipamento', "VARCHAR(20) DEFAULT 'idclass'"],
+    ['idface_dispositivos', 'id_Empregador', 'INT'],
     ['idface_dispositivos', 'sync_auto', 'BIT DEFAULT 1'],
     ['idface_dispositivos', 'sync_intervalo', 'INT DEFAULT 300'],
     ['idface_dispositivos', 'ultima_sync', 'DATETIME'],
@@ -768,6 +770,31 @@ export async function criarConta({ login, senha, nome, papel = 'cliente', criado
     [login, hashPassword(senha), nome || null, papel === 'admin' ? 'admin' : 'cliente', criado_por]
   );
   return { id_conta: r.insertId, login };
+}
+
+// Confere a senha do usuario/empresa autenticado na requisicao (req.tenant).
+// Usado em acoes destrutivas (ex.: excluir iDFace definitivamente).
+export async function verificarSenhaAtual(tenant, senha) {
+  if (!tenant || typeof senha !== 'string' || !senha) return false;
+  try {
+    if (tenant.tipo === 'conta') {
+      if (!tenant.id_conta) return false;
+      const core = getCorePool();
+      const [rows] = await core.query(
+        'SELECT login FROM contas WHERE id_conta = ? AND ativo = 1', [tenant.id_conta]
+      );
+      if (!rows.length) return false;
+      const v = await verificarConta(rows[0].login, senha);
+      return !!v && Number(v.id_conta) === Number(tenant.id_conta);
+    }
+    if (tenant.login) {
+      const v = await verificarCredenciais(tenant.login, senha);
+      if (!v) return false;
+      return String(v.schema_name) === String(tenant.schema)
+        && Number(v.id_cliente) === Number(tenant.empresa_id);
+    }
+  } catch { /* falha de banco/cripto: trata como senha invalida */ }
+  return false;
 }
 
 export async function verificarConta(login, senha) {

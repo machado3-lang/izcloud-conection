@@ -429,7 +429,9 @@ export class IdCloudClient {
   async listarEmpregadores() {
     const [rows] = await this.pool.query(
       `SELECT e.*,
-              (SELECT COUNT(*) FROM equipamentos q WHERE q.id_Empregador = e.id_Empregador) AS reps,
+              ((SELECT COUNT(*) FROM equipamentos q WHERE q.id_Empregador = e.id_Empregador)
+                + (SELECT COUNT(*) FROM idface_dispositivos d
+                    WHERE d.id_Empregador = e.id_Empregador AND d.ativo = 1)) AS reps,
               (SELECT COUNT(*) FROM pessoas p
                 WHERE p.id_Empregador = e.id_Empregador AND p.ExcluidoDefinitivo = 0) AS pessoas
          FROM empregadores e
@@ -497,8 +499,15 @@ export class IdCloudClient {
     const [[p]] = await this.pool.query(
       'SELECT COUNT(*) AS n FROM pessoas WHERE id_Empregador = ?', [n]
     );
-    if (Number(r.n) || Number(p.n)) {
-      throw new Error('Empregador em uso por REP/funcionario; reatribua antes de remover');
+    let qtdIdface = 0;
+    try {
+      const [[d]] = await this.pool.query(
+        'SELECT COUNT(*) AS n FROM idface_dispositivos WHERE id_Empregador = ?', [n]
+      );
+      qtdIdface = Number(d?.n || 0);
+    } catch { /* tenant antigo sem idface_dispositivos */ }
+    if (Number(r.n) || Number(p.n) || qtdIdface) {
+      throw new Error('Empregador em uso por REP/iDFace/funcionario; reatribua antes de remover');
     }
     await this.pool.query('DELETE FROM empregadores WHERE id_Empregador = ?', [n]);
     return { ok: true };

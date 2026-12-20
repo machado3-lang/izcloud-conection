@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   parseAfdIdface, parseAccessLogs, parseUsuarios, montarComando, processarResultado,
   parseImageInfo, parseUserImages, sanitizarRespostaAuditoria,
-  enfileirarCicloSync, agendarSyncAutomatica, criarDispositivo,
+  enfileirarCicloSync, agendarSyncAutomatica, criarDispositivo, excluirDispositivo,
 } from '../idface.js';
 
 const afd595 = [
@@ -308,7 +308,8 @@ console.log('15) cadastro de iDFace exige serial/deviceId e gera token de 48 cha
       if (/INSERT INTO idface_dispositivos/.test(sql)) {
         inserido = {
           token: params[0], device_id: params[1], serial: params[2],
-          idcloud_code: params[3], nome: params[4], portaria: params[6],
+          idcloud_code: params[3], nome: params[4], id_Empregador: params[5],
+          portaria: params[7],
         };
         return [{ insertId: 7 }];
       }
@@ -328,6 +329,29 @@ console.log('15) cadastro de iDFace exige serial/deviceId e gera token de 48 cha
   assert.equal(d.device_id, '4409423879491528');
   assert.equal(d.idcloud_code, '73075630');
   assert.equal(d.portaria, '671');
+}
+
+console.log('16) excluirDispositivo apaga todas as tabelas vinculadas');
+{
+  const deletes = [];
+  const pool = {
+    query: async (sql, params = []) => {
+      if (/^SELECT \* FROM idface_dispositivos WHERE id = \?/.test(sql.trim())) {
+        return [[{ id: Number(params[0]), nome: 'iDFace Teste' }]];
+      }
+      if (/^DELETE FROM /.test(sql.trim())) {
+        deletes.push(sql.match(/DELETE FROM (\w+)/)[1]);
+        return [{ affectedRows: 2 }];
+      }
+      return [{ affectedRows: 1 }];
+    },
+  };
+  const r = await excluirDispositivo(pool, 9);
+  assert.equal(r.ok, true);
+  assert.ok(deletes.includes('idface_marcacoes'));
+  assert.ok(deletes.includes('idface_usuarios'));
+  assert.ok(deletes.includes('idface_dispositivos'));
+  assert.equal(r.removidos.idface_marcacoes, 2);
 }
 
 console.log('\nRESULTADO: TODOS OS TESTES DO IDFACE PASSARAM');

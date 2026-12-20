@@ -55,6 +55,43 @@ usada no reconhecimento facial), para o sistema de pontos consumir.
    `usuarios`, `faces` e `marcacoes` na listagem
    (`GET /api/idface/dispositivos`).
 
+### 2.1 Empregador do iDFace (REP-P/coletor)
+
+Um empregador pode ter **vários equipamentos**: um REP-C iDClass (ou iDClass
+Facial) e um ou mais iDFace (coletor REP-P). O vínculo é pelo `id_Empregador`:
+
+- no cadastro manual do iDFace, escolha o empregador existente **ou**
+  `＋ Cadastrar novo empregador…` (abre o cadastro e já vincula);
+- na lista **iDFace cadastrados (push)**, cada linha tem o seletor **Empregador**
+  (troca a qualquer momento ou cria um novo e vincula na hora);
+- na lista de REPs iDClass, o seletor de empregador também ganhou
+  `＋ Cadastrar novo empregador…`;
+- na aba **Empregadores**, a contagem de REPs soma iDClass + iDFace ativos;
+  não é possível excluir um empregador que ainda está vinculado a REP/iDFace/
+  funcionário (reatribua antes).
+
+API: `PUT /api/idface/dispositivos/:id` aceita `{ "id_Empregador": 3 }` (ou
+`null` para desvincular). `GET /api/idface/dispositivos` devolve `Empregador`,
+`EmpregadorDoc`, `id_Empregador` e o `push_base`.
+`GET /api/idface/usuarios` também traz `id_Empregador`, `empregador` e
+`empregador_doc` do dispositivo de cada usuário.
+
+### 2.2 Inativar x excluir iDFace
+
+- **Inativar** (`POST /api/idface/dispositivos/:id/inativar`): para o push
+  (o token deixa de ser aceito), mas preserva marcações, usuários, faces,
+  vínculos, comandos e arquivos. O aparelho aparece como **inativo** na lista e
+  pode ser **reativado** (`POST /api/idface/dispositivos/:id/reativar`).
+- **Excluir definitivamente** (`POST /api/idface/dispositivos/:id/excluir`,
+  corpo `{ "senha": "...", "confirmar": true }`): exige ser admin da empresa,
+  a senha do usuário logado e a confirmação do aviso de perda. Apaga o
+  dispositivo e **todas** as marcações, usuários/faces, vínculos, comandos,
+  resultados e arquivos AFD vinculados a ele. Ação irreversível.
+
+Na tela, a lista **iDFace cadastrados (push)** tem os botões **Inativar** /
+**Reativar** e **Excluir…** (abre o modal com aviso, checkbox de confirmação e
+senha).
+
 ## 3. Sincronização automática (push)
 
 Em cada `GET /api/idface/<schema>/<token>/push`, o iZCloud:

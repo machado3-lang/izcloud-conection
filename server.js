@@ -14,7 +14,7 @@ import { sincronizarAfd, coletarAfdRep, iniciarPoller } from './sync.js';
 import { salvarArquivoAfd, listarArquivos, lerArquivoAfd } from './afdStore.js';
 import * as idface from './idface.js';
 import { getCorePool, getTenantPool, verificarConexaoCore, inicializarCore, criarCliente, listarClientes, criarUsuario, listarUsuarios, removerUsuario, criarConta, verificarConta, buscarConta, existeAdmin, listarEmpresas, criarEmpresa, atualizarEmpresa, listarContas, atualizarConta, resetarSenhaConta, listarTodasEmpresas, atualizarEmpresaAdmin, auditar, listarAuditoria, aplicarMigracoesTenant, gerarCredencialRep, listarCapturasRep, limparCapturasRep,
-  estadoColetaRep, listarColetasRep, migrarTenantsExistentes } from './core.js';
+  estadoColetaRep, listarColetasRep, migrarTenantsExistentes, verificarSenhaAtual } from './core.js';
 import { login, authTenant, authConta, authAdmin, adminKey, requireAdmin, requireTenantAdmin, limiteTentativas, registrarFalha, limparFalhas, validarLogin, validarSenha } from './auth.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -1385,6 +1385,43 @@ app.put('/api/idface/dispositivos/:id', async (req, res) => {
     if (!disp) return res.status(404).json({ error: 'dispositivo nao encontrado' });
     _cacheTokenPush.clear();
     res.json(disp);
+  } catch (e) { res.status(502).json({ error: e.message }); }
+});
+
+// Inativar/reativar: para o push e preserva todo o historico.
+app.post('/api/idface/dispositivos/:id/inativar', async (req, res) => {
+  try {
+    const disp = await idface.atualizarDispositivo(req.db, req.params.id, { ativo: 0 });
+    if (!disp) return res.status(404).json({ error: 'dispositivo nao encontrado' });
+    _cacheTokenPush.clear();
+    res.json({ ok: true, ativo: 0 });
+  } catch (e) { res.status(502).json({ error: e.message }); }
+});
+
+app.post('/api/idface/dispositivos/:id/reativar', async (req, res) => {
+  try {
+    const disp = await idface.atualizarDispositivo(req.db, req.params.id, { ativo: 1 });
+    if (!disp) return res.status(404).json({ error: 'dispositivo nao encontrado' });
+    _cacheTokenPush.clear();
+    res.json({ ok: true, ativo: 1 });
+  } catch (e) { res.status(502).json({ error: e.message }); }
+});
+
+// Exclusao definitiva: exige senha do usuario logado + confirmacao explicita.
+// Apaga tambem marcacoes, usuarios/faces, vinculos, comandos e arquivos AFD.
+app.post('/api/idface/dispositivos/:id/excluir', requireTenantAdmin, async (req, res) => {
+  try {
+    const { senha, confirmar } = req.body || {};
+    if (confirmar !== true) {
+      return res.status(400).json({ error: 'Confirme que deseja excluir todas as marcacoes vinculadas' });
+    }
+    if (!senha) return res.status(400).json({ error: 'Informe a senha para excluir' });
+    const ok = await verificarSenhaAtual(req.tenant, String(senha));
+    if (!ok) return res.status(401).json({ error: 'Senha incorreta' });
+    const r = await idface.excluirDispositivo(req.db, req.params.id);
+    if (!r) return res.status(404).json({ error: 'dispositivo nao encontrado' });
+    _cacheTokenPush.clear();
+    res.json(r);
   } catch (e) { res.status(502).json({ error: e.message }); }
 });
 

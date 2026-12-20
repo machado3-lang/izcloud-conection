@@ -251,7 +251,8 @@ export async function buscarDispositivoPorSerialOuDeviceId(pool, { serial = null
 }
 
 export async function criarDispositivo(pool, {
-  nome, idEquipamento = null, portaria = '671', deviceId = null, serial = null,
+  nome, idEquipamento = null, idEmpregador = null, id_Empregador = null,
+  portaria = '671', deviceId = null, serial = null,
   idcloudCode = null, idcloud_code = null, syncAuto = 1, syncIntervalo = SYNC_INTERVALO_PADRAO,
 } = {}) {
   const serialLimpo = String(serial || '').trim();
@@ -265,13 +266,15 @@ export async function criarDispositivo(pool, {
   }
   const token = novoToken();
   const portariaNormalizada = String(portaria) === '595' ? '595' : '671';
+  const empregador = idEmpregador ?? id_Empregador ?? null;
   const [res] = await pool.query(
     `INSERT INTO idface_dispositivos
-      (token, device_id, serial, idcloud_code, nome, id_Equipamento, portaria, ativo,
+      (token, device_id, serial, idcloud_code, nome, id_Empregador, id_Equipamento, portaria, ativo,
        sync_auto, sync_intervalo, criado_em)
-     VALUES (?,?,?,?,?,?,?,1,?,?,NOW())`,
+     VALUES (?,?,?,?,?,?,?,?,1,?,?,NOW())`,
     [token, deviceLimpo, serialLimpo, idcloudCode || idcloud_code || null,
-      nome || ('iDFace ' + serialLimpo), idEquipamento, portariaNormalizada,
+      nome || ('iDFace ' + serialLimpo), empregador ? Number(empregador) : null,
+      idEquipamento, portariaNormalizada,
       syncAuto ? 1 : 0, Number(syncIntervalo) || SYNC_INTERVALO_PADRAO]
   );
   const [rows] = await pool.query('SELECT * FROM idface_dispositivos WHERE id = ?', [res.insertId]);
@@ -280,7 +283,9 @@ export async function criarDispositivo(pool, {
 
 export async function listarDispositivos(pool) {
   const [rows] = await pool.query(
-    `SELECT d.*,
+    `SELECT d.*, IF(d.ativo = 1, 1, 0) AS ativo_num,
+            e.RazaoSocial AS Empregador, e.CNPJ_CPF AS EmpregadorDoc,
+            e.CEI AS EmpregadorCEI,
             (SELECT COUNT(*) FROM idface_marcacoes m WHERE m.id_dispositivo = d.id) AS marcacoes,
             (SELECT COUNT(*) FROM idface_comandos c
               WHERE c.id_dispositivo = d.id AND c.status = 'pendente') AS pendentes,
@@ -291,7 +296,9 @@ export async function listarDispositivos(pool) {
               WHERE u.id_dispositivo = d.id AND u.foto IS NOT NULL) AS faces,
             (SELECT MAX(m.data_hora) FROM idface_marcacoes m WHERE m.id_dispositivo = d.id) AS ultima_marcacao,
             (SELECT MAX(r.criado_em) FROM idface_resultados r WHERE r.id_dispositivo = d.id) AS ultimo_resultado
-       FROM idface_dispositivos d ORDER BY d.id DESC`
+       FROM idface_dispositivos d
+       LEFT JOIN empregadores e ON e.id_Empregador = d.id_Empregador
+      ORDER BY d.id DESC`
   );
   return rows;
 }
@@ -316,7 +323,9 @@ export async function atualizarDispositivo(pool, id, campos = {}) {
   if (norm.syncIntervalo !== undefined && norm.sync_intervalo === undefined) norm.sync_intervalo = norm.syncIntervalo;
   if (norm.ativo !== undefined) norm.ativo = bitLigado(norm.ativo) ? 1 : 0;
   if (norm.sync_auto !== undefined) norm.sync_auto = bitLigado(norm.sync_auto) ? 1 : 0;
-  for (const k of ['nome', 'id_Equipamento', 'portaria', 'device_id', 'serial', 'idcloud_code', 'ativo',
+  if (norm.idEmpregador !== undefined && norm.id_Empregador === undefined) norm.id_Empregador = norm.idEmpregador;
+  if (norm.id_Empregador !== undefined) norm.id_Empregador = norm.id_Empregador ? Number(norm.id_Empregador) : null;
+  for (const k of ['nome', 'id_Empregador', 'id_Equipamento', 'portaria', 'device_id', 'serial', 'idcloud_code', 'ativo',
     'sync_auto', 'sync_intervalo', 'ultima_sync', 'ultimo_erro', 'firmware', 'modelo']) {
     if (norm[k] !== undefined) { cols.push(`${k} = ?`); vals.push(norm[k]); }
   }
@@ -677,9 +686,11 @@ export async function listarUsuariosTodos(pool, {
     : CAMPOS_USUARIO;
   let sql = `SELECT ${campos},
                     d.serial AS dispositivo_serial, d.nome AS dispositivo_nome,
-                    d.portaria AS dispositivo_portaria
+                    d.portaria AS dispositivo_portaria,
+                    d.id_Empregador, e.RazaoSocial AS empregador, e.CNPJ_CPF AS empregador_doc
                FROM idface_usuarios u
                JOIN idface_dispositivos d ON d.id = u.id_dispositivo
+               LEFT JOIN empregadores e ON e.id_Empregador = d.id_Empregador
               WHERE 1=1`;
   const params = [];
   if (idDispositivo) { sql += ' AND u.id_dispositivo = ?'; params.push(Number(idDispositivo)); }
@@ -733,6 +744,24 @@ export async function listarVinculos(pool, idDispositivo) {
     [Number(idDispositivo)]
   );
   return rows;
+}
+
+// Exclusao definitiva: apaga o aparelho e TODOS os dados vinculados a ele
+// (marcacoes, usuarios/faces, vinculos, comandos, resultados e arquivos AFD).
+export async function excluirDispositivo(pool, id) {
+  const n = Number(id);
+  const disp = await buscarDispositivo(pool, n);
+  if (!disp) return null;
+  const removidos = {};
+  for (const tabela of [
+    'idface_resultados', 'idface_comandos', 'idface_vinculos',
+    'idface_usuarios', 'idface_marcacoes', 'afd_arquivos',
+  ]) {
+    const [r] = await pool.query(`DELETE FROM ${tabela} WHERE id_dispositivo = ?`, [n]);
+    removidos[tabela] = Number(r?.affectedRows || 0);
+  }
+  await pool.query('DELETE FROM idface_dispositivos WHERE id = ?', [n]);
+  return { ok: true, id: n, removidos };
 }
 
 // Compara a lista de fotos do equipamento com o que ja esta no tenant e

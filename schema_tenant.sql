@@ -212,6 +212,7 @@ CREATE TABLE IF NOT EXISTS idface_dispositivos (
   serial VARCHAR(32),
   idcloud_code VARCHAR(32),
   nome VARCHAR(100),
+  id_Empregador INT,                    -- empregador dono do coletor (pode ter varios REPs)
   id_Equipamento BIGINT,                -- vinculo opcional com equipamentos (mesma empresa)
   portaria CHAR(4) DEFAULT '671',       -- '595' (PIS/1510-like) ou '671' (CPF)
   ativo BIT DEFAULT 1,
