@@ -300,6 +300,22 @@ CREATE TABLE IF NOT EXISTS idface_vinculos (
 );
 
 -- ---------------------------------------------------------------------------
+-- Snapshot dos usuarios lidos do REP (load_users), inclusive os que nao sao
+-- importados como funcionarios (PIS/CPF curto: ADMIN, TESTE, codigo iDCloud).
+-- O snapshot e' substituido a cada importacao/sync do REP.
+CREATE TABLE IF NOT EXISTS rep_usuarios (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  id_Equipamento BIGINT NOT NULL,
+  documento VARCHAR(32),      -- PIS/CPF ou o numero curto do equipamento
+  nome VARCHAR(120),
+  codigo INT,
+  matricula INT,
+  valido BIT DEFAULT 0,       -- 1 = PIS/CPF valido (funcionario); 0 = ignorado
+  id_pessoa INT,
+  atualizado_em DATETIME,
+  KEY idx_rep (id_Equipamento)
+);
+
 -- Arquivos AFD brutos (iDClass e iDFace), do jeito que o equipamento gerou.
 -- E' a fonte para o cliente baixar o AFD completo / por NSR / por data sem
 -- depender de recalcular CRC/header. O path fica em data/afd/<schema>/.

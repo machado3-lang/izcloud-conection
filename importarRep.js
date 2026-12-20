@@ -41,9 +41,20 @@ export async function importarDoRep({
   const idEmpregador = empregador?.id_Empregador || null;
 
   let pessoas = 0, templates = 0, ignorados = 0;
+  const snapshot = [];
   for (const u of lista) {
     const m = mapearUsuario(u);
-    if (!documentoValido(m.pis, m.cpf)) { ignorados++; continue; }
+    const valido = documentoValido(m.pis, m.cpf);
+    const doc = String(m.pis || m.cpf || u.code || u.registration || u.name || '').replace(/\D/g, '')
+      || String(u.name || '');
+    if (!valido) {
+      snapshot.push({
+        documento: doc, nome: m.nome, codigo: m.codigo, matricula: m.matricula,
+        valido: false, id_pessoa: null,
+      });
+      ignorados++;
+      continue;
+    }
     const idP = await client.importarPessoa({ ...m, portaria: m.tipo, id_Empregador: idEmpregador });
     // Veio do REP: ele ja tem a pessoa, nao precisa reenviar no primeiro sync.
     await client.vincularEquipamento(idP, idEquipamento, { enviado: true });
@@ -51,7 +62,15 @@ export async function importarDoRep({
       await client.gravarTemplate(idP, t.tipo, t.indice, t.dados);
       templates++;
     }
+    snapshot.push({
+      documento: String(m.pis || m.cpf), nome: m.nome, codigo: m.codigo,
+      matricula: m.matricula, valido: true, id_pessoa: idP,
+    });
     pessoas++;
+  }
+
+  if (typeof client.substituirUsuariosRep === 'function') {
+    await client.substituirUsuariosRep(idEquipamento, snapshot);
   }
 
   return {

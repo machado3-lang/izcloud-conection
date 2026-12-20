@@ -300,6 +300,14 @@ export async function atenderConexao(socket) {
     // 3) estado do aparelho
     const info = await rep.pedir('get_system_information', { session: rep.session });
     log(`REP ${nSerie}: ${info.dados?.user_count} usuarios, NSR ${info.dados?.last_nsr}`);
+    // Mantem no cadastro do equipamento a quantidade real da memoria do REP
+    // (inclui os usuarios com PIS/CPF curto que nao viram funcionarios).
+    try {
+      await getTenantPool(vaga.schema).query(
+        'UPDATE equipamentos SET qtdePessoas = ?, qtdeDigitais = ? WHERE id_Equipamento = ?',
+        [info.dados?.user_count ?? null, info.dados?.template_count ?? null, vaga.id_reps]
+      );
+    } catch { /* nao impede a conexao */ }
 
     return { rep, id_reps: vaga.id_reps, schema: vaga.schema, sobre: about.dados, info: info.dados };
   } catch (e) {
@@ -478,6 +486,11 @@ export async function sincronizarUsuarios(ctx) {
 
   let enviados = 0;
   const pushDocs = new Set();
+  const infoPorDoc = new Map();
+  for (const p of pend) {
+    const doc = String((portaria === '1510' ? p.PIS : p.CPF) || '').replace(/\D/g, '');
+    if (doc) infoPorDoc.set(doc, p);
+  }
   if (pend.length) {
     const users = [];
     for (const pes of pend) {
@@ -521,11 +534,28 @@ export async function sincronizarUsuarios(ctx) {
   // Quem acabou de ser enviado da nuvem (pushDocs) nao e' sobrescrito pela
   // versao antiga lida antes do push.
   let importados = 0;
+  const snapshot = [];
   for (const u of usuarios) {
-    const doc = String(u[idField] || '').replace(/\D/g, '');
-    if (pushDocs.has(doc)) continue;
     const m = mapearUsuario(u);
-    if (!documentoValido(m.pis, m.cpf)) continue;
+    const valido = documentoValido(m.pis, m.cpf);
+    const doc = String(m.pis || m.cpf || u.code || u.registration || u.name || '').replace(/\D/g, '')
+      || String(u.name || '');
+    if (!valido) {
+      snapshot.push({
+        documento: doc, nome: m.nome, codigo: m.codigo, matricula: m.matricula,
+        valido: false, id_pessoa: null,
+      });
+      continue;
+    }
+    if (pushDocs.has(doc)) {
+      const info = infoPorDoc.get(doc);
+      snapshot.push({
+        documento: doc, nome: info?.Nome || m.nome,
+        codigo: info?.Codigo ?? m.codigo, matricula: info?.Matricula ?? m.matricula,
+        valido: true, id_pessoa: info?.id_pessoa ?? null,
+      });
+      continue;
+    }
     const idP = await client.importarPessoa({
       ...m, portaria: m.tipo || portaria, id_Empregador: idEmp,
     });
@@ -533,8 +563,13 @@ export async function sincronizarUsuarios(ctx) {
     for (const t of (m.templates || [])) {
       await client.gravarTemplate(idP, t.tipo, t.indice, t.dados);
     }
+    snapshot.push({
+      documento: doc, nome: m.nome, codigo: m.codigo, matricula: m.matricula,
+      valido: true, id_pessoa: idP,
+    });
     importados++;
   }
+  await client.substituirUsuariosRep(ctx.id_reps, snapshot);
 
   log(`sync usuarios de ${ctx.rep.nSerie}: ${usuarios.length} no REP, ` +
     `${importados} conferidos, ${enviados} enviados`);

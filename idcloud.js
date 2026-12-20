@@ -35,9 +35,43 @@ export class IdCloudClient {
     const [rows] = await this.pool.query(
       "SELECT q.id_Equipamento, COALESCE(q.Serial, CAST(q.id_Equipamento AS CHAR)) AS Serial, " +
       'q.Nome, q.utc_Equipamento, q.statusPapel, q.qtdePessoas, q.qtdeDigitais, q.IpAddress, q.Porta, q.REPType, q.ModoConexao, ' +
-      'q.id_Empregador, e.RazaoSocial AS Empregador, e.CNPJ_CPF AS EmpregadorDoc, e.CEI AS EmpregadorCEI ' +
+      'q.id_Empregador, e.RazaoSocial AS Empregador, e.CNPJ_CPF AS EmpregadorDoc, e.CEI AS EmpregadorCEI, ' +
+      '(SELECT COUNT(*) FROM rep_usuarios ru WHERE ru.id_Equipamento = q.id_Equipamento) AS usuarios_rep, ' +
+      '(SELECT COUNT(*) FROM rep_usuarios ru WHERE ru.id_Equipamento = q.id_Equipamento AND ru.valido = 1) AS usuarios_validos, ' +
+      '(SELECT COUNT(*) FROM rep_usuarios ru WHERE ru.id_Equipamento = q.id_Equipamento AND ru.valido = 0) AS usuarios_ignorados, ' +
+      '(SELECT COUNT(*) FROM pessoas p WHERE p.id_Empregador = q.id_Empregador AND p.ExcluidoDefinitivo = 0) AS pessoas_cloud ' +
       'FROM equipamentos q LEFT JOIN empregadores e ON e.id_Empregador = q.id_Empregador ' +
       'ORDER BY q.id_Equipamento'
+    );
+    return rows;
+  }
+
+  // Snapshot dos usuarios do REP (load_users), inclusive os ignorados
+  // (PIS/CPF curto). Substitui o snapshot inteiro a cada importacao/sync.
+  async substituirUsuariosRep(idEquipamento, usuarios = []) {
+    const n = Number(idEquipamento);
+    await this.pool.query('DELETE FROM rep_usuarios WHERE id_Equipamento = ?', [n]);
+    for (const u of usuarios) {
+      await this.pool.query(
+        `INSERT INTO rep_usuarios
+          (id_Equipamento, documento, nome, codigo, matricula, valido, id_pessoa, atualizado_em)
+         VALUES (?,?,?,?,?,?,?,NOW())`,
+        [n,
+          u.documento != null ? String(u.documento).slice(0, 32) : null,
+          u.nome != null ? String(u.nome).slice(0, 120) : null,
+          u.codigo ?? null,
+          u.matricula ?? null,
+          u.valido ? 1 : 0,
+          u.id_pessoa ?? null]
+      );
+    }
+    return usuarios.length;
+  }
+
+  async listarUsuariosRep(idEquipamento) {
+    const [rows] = await this.pool.query(
+      'SELECT * FROM rep_usuarios WHERE id_Equipamento = ? ORDER BY valido ASC, nome ASC',
+      [Number(idEquipamento)]
     );
     return rows;
   }

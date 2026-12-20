@@ -802,6 +802,16 @@ app.get('/api/reps/:id/funcionarios', async (req, res) => {
   catch (e) { res.status(502).json({ error: e.message }); }
 });
 
+// Snapshot dos usuarios do REP (load_users): inclui os que nao sao importados
+// como funcionarios (PIS/CPF curto: ADMIN, TESTE, codigo iDCloud).
+app.get('/api/reps/:id/usuarios', async (req, res) => {
+  try {
+    const usuarios = await new IdCloudClient(req.db).listarUsuariosRep(Number(req.params.id));
+    const validos = usuarios.filter((u) => Number(u.valido) === 1).length;
+    res.json({ total: usuarios.length, validos, ignorados: usuarios.length - validos, usuarios });
+  } catch (e) { res.status(502).json({ error: e.message }); }
+});
+
 app.put('/api/reps/:id/funcionarios', async (req, res) => {
   try {
     await new IdCloudClient(req.db).definirVinculos(

@@ -237,7 +237,32 @@ Se os funcionários aparecerem com “Empregador (sem)” e “REPs: nenhum”:
 
 > `POST /api/reps/:id/vincular-todos` faz o mesmo pela API.
 
-## 10. Nota sobre a contagem de NSR do REP
+## 11. Usuários do REP × funcionários do iZCloud
+
+O REP pode ter usuários que **não são funcionários** (PIS/CPF curto, ex.:
+`ADMIN` PIS `123`, `TESTE IDCLOUD ZC` PIS `54321`, `TESTE` PIS `1`). Eles são
+códigos internos/admin/teste do equipamento; o iZCloud só importa como
+funcionário quem tem PIS/CPF com mais de 6 dígitos (`documentoValido`).
+
+Para deixar isso transparente:
+
+- o snapshot completo do `load_users` fica em `rep_usuarios` (substituído a
+  cada importação/sync), com `valido` 1/0 e `id_pessoa` quando importado;
+- `equipamentos.qtdePessoas`/`qtdeDigitais` são atualizados com o
+  `get_system_information` (`user_count`/`template_count` = 21/34);
+- a aba **REPs** mostra **Usuários no REP** (21, com “18 válidos · 3 ignorados”)
+  e **Funcionários** (18 no iZCloud);
+- o botão **Usuários do REP** abre a lista completa (documento, nome, código,
+  matrícula, situação: Funcionário × Ignorado por PIS/CPF curto);
+- a aba **Funcionários** mostra o resumo quando um REP está selecionado;
+- o toast da importação informa “18 funcionário(s) de 21 usuário(s) (3
+  ignorado(s) por PIS/CPF curto)”;
+- API: `GET /api/reps/:id/usuarios` → `{ total, validos, ignorados, usuarios }`.
+
+Os ignorados **não** entram em `pessoas`, AFD/AEJ nem envio de funcionários;
+ficam apenas no snapshot/visualização.
+
+## 12. Nota sobre a contagem de NSR do REP
 
 O `get_system_information` do REP devolve `last_nsr` (todos os registros, ex.:
 38549) e `cuts` (contador de cortes). O AFD tipo 3 só contém as marcações: no

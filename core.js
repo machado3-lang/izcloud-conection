@@ -430,6 +430,17 @@ const TENANT_EXTRAS = {
     origem VARCHAR(32),
     UNIQUE KEY uq_vigente (id_dispositivo, device_user_id, valid_from),
     KEY idx_pessoa (id_pessoa))`,
+  rep_usuarios: `CREATE TABLE IF NOT EXISTS rep_usuarios (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    id_Equipamento BIGINT NOT NULL,
+    documento VARCHAR(32),
+    nome VARCHAR(120),
+    codigo INT,
+    matricula INT,
+    valido BIT DEFAULT 0,
+    id_pessoa INT,
+    atualizado_em DATETIME,
+    KEY idx_rep (id_Equipamento))`,
   afd_arquivos: `CREATE TABLE IF NOT EXISTS afd_arquivos (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     origem VARCHAR(20) NOT NULL,

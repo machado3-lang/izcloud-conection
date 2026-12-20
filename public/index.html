@@ -1162,8 +1162,8 @@ async function loadReps() {
     try { emps = await api('/api/empregadores'); } catch { emps = []; }
     E_EMPREGADORES = emps || [];
     if (!rows.length) { box.innerHTML = '<p class="muted">Nenhum REP cadastrado.</p>'; return; }
-    box.innerHTML = '<p class="muted" style="margin-bottom:8px;">Cada REP pertence a um <b>empregador</b>; um empregador pode ter vários REPs. No modo <b>rep_empurra</b>, empresa/funcionários são importados automaticamente na conexão do REP.</p>' +
-      '<div class="data-table-container"><table class="data-table"><thead><tr><th>ID</th><th>Nome</th><th>IP:Porta</th><th>Tipo</th><th>Modo</th><th>Pessoas</th><th>Digitais</th><th>Empregador</th><th>Ações</th></tr></thead><tbody>' +
+    box.innerHTML = '<p class="muted" style="margin-bottom:8px;">Cada REP pertence a um <b>empregador</b>. <b>Usuários no REP</b> é o total lido do equipamento (inclui os de PIS/CPF curto, que não viram funcionários); <b>Funcionários</b> é o total no iZCloud. Use <b>Funcionários</b> para escolher quem fica vinculado a este REP.</p>' +
+      '<div class="data-table-container"><table class="data-table"><thead><tr><th>ID</th><th>Nome</th><th>IP:Porta</th><th>Tipo</th><th>Modo</th><th>Usuários no REP</th><th>Funcionários</th><th>Digitais</th><th>Empregador</th><th>Ações</th></tr></thead><tbody>' +
       rows.map(r => {
         const modo = r.ModoConexao || 'nuvem_puxa';
         const modoPill = modo === 'rep_empurra' ? '<span class="pill am">rep_empurra</span>' : '<span class="pill c">nuvem_puxa</span>';
@@ -1173,15 +1173,20 @@ async function loadReps() {
           ? '<span class="muted" title="O canal iDCloud ja importa empresa/funcionarios na conexao do REP">canal automático</span>'
           : `<button class="btn-ghost" type="button" data-import="${r.id_Equipamento}" title="Le empresa/funcionarios do iDClass por IP/porta.">Importar</button>`;
         const acaoFuncionarios = `<button class="btn-ghost" type="button" data-funcionarios="${r.id_Equipamento}" title="Escolher funcionarios do empregador para vincular a este REP">Funcionários</button>`;
+        const acaoUsuarios = `<button class="btn-ghost" type="button" data-usuarios-rep="${r.id_Equipamento}" title="Ver todos os usuarios do REP (inclui PIS/CPF curto ignorados)">Usuários do REP</button>`;
         const acaoEnviarEmpresa = r.Empregador
           ? `<button class="btn-ghost" type="button" data-enviar-empresa="${r.id_Equipamento}" title="Envia o empregador para a memoria do REP (edit_company)">Enviar empresa</button>`
           : '';
+        const usuariosCell = r.usuarios_rep
+          ? `${r.usuarios_rep}<div class="muted" style="font-size:.72rem">${r.usuarios_validos} válidos · ${r.usuarios_ignorados} ignorados</div>`
+          : `${r.qtdePessoas ?? '-'}`;
         return `<tr><td>${r.id_Equipamento}</td><td><b>${r.Nome || '-'}</b>
           <div class="muted" style="font-size:.72rem">série ${r.Serial || '-'}</div></td>
-          <td>${r.IpAddress || '-'}:${r.Porta ?? '-'}</td><td>${r.REPType ? `<span class="pill c">${r.REPType}</span>` : '-'}</td><td>${modoPill}</td><td>${r.qtdePessoas ?? '-'}</td><td>${r.qtdeDigitais ?? '-'}</td>
+          <td>${r.IpAddress || '-'}:${r.Porta ?? '-'}</td><td>${r.REPType ? `<span class="pill c">${r.REPType}</span>` : '-'}</td><td>${modoPill}</td>
+          <td>${usuariosCell}</td><td>${r.pessoas_cloud ?? '-'}</td><td>${r.qtdeDigitais ?? '-'}</td>
           <td><select class="form-input" data-rep-empregador="${r.id_Equipamento}">${opcoesEmp}</select>
             ${r.EmpregadorDoc ? `<div class="muted" style="font-size:.72rem">${r.EmpregadorDoc}</div>` : ''}</td>
-          <td>${acaoFuncionarios} ${acaoEnviarEmpresa} ${acaoImportar}</td></tr>`;
+          <td>${acaoUsuarios} ${acaoFuncionarios} ${acaoEnviarEmpresa} ${acaoImportar}</td></tr>`;
       }).join('') + '</tbody></table></div>';
     box.querySelectorAll('select[data-rep-empregador]').forEach((s) => {
       s.onchange = async () => {
@@ -1200,6 +1205,9 @@ async function loadReps() {
     });
     box.querySelectorAll('button[data-funcionarios]').forEach((b) => {
       b.onclick = () => abrirFuncionariosRep(Number(b.dataset.funcionarios));
+    });
+    box.querySelectorAll('button[data-usuarios-rep]').forEach((b) => {
+      b.onclick = () => abrirUsuariosRep(Number(b.dataset.usuariosRep));
     });
     box.querySelectorAll('button[data-enviar-empresa]').forEach((b) => {
       b.onclick = async () => {
@@ -1223,7 +1231,7 @@ async function loadReps() {
         try {
           const r = await api('/api/reps/' + id + '/importar', { method: 'POST', body: JSON.stringify({}) });
           const emp = r.empresa ? `empresa "${r.empresa.RazaoSocial || ''}", ` : '';
-          toast(`Importado do REP: ${emp}${r.pessoas} funcionário(s), ${r.templates} template(s).`, 'success');
+          toast(`Importado do REP: ${emp}${r.pessoas} funcionário(s) de ${r.usuarios ?? '?'} usuário(s) (${r.ignorados ?? 0} ignorado(s) por PIS/CPF curto), ${r.templates} template(s).`, 'success');
           await loadReps(); await carregarVinculo(); await carregarPainel();
         } catch (e) {
           toast(e.message, 'error');
@@ -1379,6 +1387,31 @@ async function abrirFuncionariosRep(id) {
   } catch (e) { toast(e.message, 'error'); }
 }
 
+async function abrirUsuariosRep(id) {
+  try {
+    const reps = await api('/api/reps');
+    const rep = reps.find(r => Number(r.id_Equipamento) === Number(id)) || { id_Equipamento: id };
+    const dados = await api('/api/reps/' + id + '/usuarios');
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    overlay.innerHTML = `<div class="glass-card" style="max-width:760px;width:92%;padding:1.5rem;max-height:86vh;overflow:auto;">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;">
+        <h3 style="margin:0;">Usuários do REP ${escHtml(rep.Nome || id)}</h3>
+        <button id="ur_x" style="background:none;border:none;color:var(--text-muted);cursor:pointer;font-size:1.2rem;">✕</button>
+      </div>
+      <p class="muted" style="margin:.5rem 0 1rem;"><b>${dados.total}</b> usuário(s) no equipamento: <b>${dados.validos}</b> válido(s) (funcionários) e <b>${dados.ignorados}</b> ignorado(s) por PIS/CPF curto. Os ignorados são códigos internos/admin/teste (ex.: ADMIN, TESTE) e não são importados como funcionários.</p>
+      <div class="data-table-container"><table class="data-table"><thead><tr><th>Documento</th><th>Nome</th><th>Código</th><th>Matrícula</th><th>Situação</th></tr></thead><tbody>
+        ${(dados.usuarios || []).map(u => `<tr><td>${escHtml(u.documento || '-')}</td><td>${escHtml(u.nome || '-')}</td><td>${u.codigo ?? '-'}</td><td>${u.matricula ?? '-'}</td><td>${Number(u.valido) === 1 ? '<span class="pill c">Funcionário</span>' : '<span class="pill am">Ignorado (PIS/CPF curto)</span>'}</td></tr>`).join('')}
+      </tbody></table></div>
+      <div style="display:flex;justify-content:flex-end;margin-top:1rem;"><button class="btn-ghost" id="ur_close">Fechar</button></div>
+    </div>`;
+    document.body.appendChild(overlay);
+    const fechar = () => overlay.remove();
+    overlay.querySelector('#ur_x').onclick = fechar;
+    overlay.querySelector('#ur_close').onclick = fechar;
+  } catch (e) { toast(e.message, 'error'); }
+}
+
 // ---------- Funcionários: vínculo ----------
 let V_REP = 0, V_PESSOAS = [], V_VINC = [], V_REPS = [], V_PENDING = null, BIO = {};
 let E_EMPREGADORES = [], F_EMPREGADOR = 0;
@@ -1423,15 +1456,28 @@ function renderVinculo() {
   const pessoas = F_EMPREGADOR
     ? V_PESSOAS.filter(p => Number(p.id_Empregador) === Number(F_EMPREGADOR))
     : V_PESSOAS;
+  const repAtual = V_REP ? V_REPS.find(r => Number(r.id_Equipamento) === Number(V_REP)) : null;
+  let resumo = '';
+  if (repAtual) {
+    const total = repAtual.usuarios_rep || repAtual.qtdePessoas || 0;
+    resumo = `<p class="muted" style="margin-bottom:8px;">REP ${escHtml(repAtual.Nome || '')}: <b>${total}</b> usuário(s) no equipamento` +
+      (repAtual.usuarios_rep ? ` (${repAtual.usuarios_validos} válidos, ${repAtual.usuarios_ignorados} ignorados por PIS/CPF curto)` : '') +
+      ` · <b>${repAtual.pessoas_cloud ?? '-'}</b> funcionário(s) no iZCloud.</p>`;
+  } else if (V_REPS.length) {
+    const tot = V_REPS.reduce((s, r) => s + (Number(r.usuarios_rep) || 0), 0);
+    const val = V_REPS.reduce((s, r) => s + (Number(r.usuarios_validos) || 0), 0);
+    const ign = V_REPS.reduce((s, r) => s + (Number(r.usuarios_ignorados) || 0), 0);
+    resumo = `<p class="muted" style="margin-bottom:8px;">Funcionários no iZCloud: <b>${V_PESSOAS.length}</b> · usuários nos REPs: <b>${tot}</b> (${val} válidos, ${ign} ignorados por PIS/CPF curto).</p>`;
+  }
   if (!pessoas.length) {
-    box.innerHTML = '<p class="muted">Nenhum funcionário cadastrado' + (F_EMPREGADOR ? ' para este empregador' : '') + '. Use o card abaixo para adicionar.</p>';
+    box.innerHTML = resumo + '<p class="muted">Nenhum funcionário cadastrado' + (F_EMPREGADOR ? ' para este empregador' : '') + '. Use o card abaixo para adicionar.</p>';
     $('v_savebox').style.display = 'none';
     return;
   }
   const porPessoa = {}; V_VINC.forEach(v => { (porPessoa[v.id_Pessoa] = porPessoa[v.id_Pessoa] || []).push(v.id_Equipamento); });
   if (V_REP === 0) {
     $('v_savebox').style.display = 'none';
-    box.innerHTML = '<div class="data-table-container"><table class="data-table"><thead><tr><th>ID</th><th>Nome</th><th>Doc</th><th>Empregador</th><th>REPs vinculados</th></tr></thead><tbody>' +
+    box.innerHTML = resumo + '<div class="data-table-container"><table class="data-table"><thead><tr><th>ID</th><th>Nome</th><th>Doc</th><th>Empregador</th><th>REPs vinculados</th></tr></thead><tbody>' +
       pessoas.map(p => {
         const reps = porPessoa[p.id_pessoa] || [];
         const pills = reps.length ? reps.map(id => `<span class="pill c">${repNome(id)}</span>`).join(' ') : '<span class="muted">— nenhum —</span>';
@@ -1441,7 +1487,7 @@ function renderVinculo() {
   } else {
     if (V_PENDING === null) V_PENDING = new Set(porPessoa[V_REP] || []);
     const cur = V_PENDING; $('v_savebox').style.display = 'block';
-    box.innerHTML = '<div class="data-table-container"><table class="data-table"><thead><tr><th></th><th>ID</th><th>Nome</th><th>Doc</th><th>Empregador</th><th>Bio</th><th>Também em</th></tr></thead><tbody>' +
+    box.innerHTML = resumo + '<div class="data-table-container"><table class="data-table"><thead><tr><th></th><th>ID</th><th>Nome</th><th>Doc</th><th>Empregador</th><th>Bio</th><th>Também em</th></tr></thead><tbody>' +
       pessoas.map(p => {
         const checked = cur.has(p.id_pessoa) ? 'checked' : '';
         const outros = (porPessoa[p.id_pessoa] || []).filter(id => id !== V_REP);
@@ -1499,7 +1545,7 @@ $('s_import').onclick = async () => {
   try {
     const r = await api('/api/reps/' + V_REP + '/importar', { method: 'POST', body: JSON.stringify({}) });
     const emp = r.empresa ? `empresa "${r.empresa.RazaoSocial || ''}", ` : '';
-    toast(`Importado: ${emp}${r.pessoas} pessoas, ${r.templates} templates.`, 'success');
+    toast(`Importado: ${emp}${r.pessoas} funcionário(s) de ${r.usuarios ?? '?'} usuário(s) (${r.ignorados ?? 0} ignorado(s) por PIS/CPF curto), ${r.templates} templates.`, 'success');
     await carregarVinculo(); await loadReps(); await carregarPainel();
   } catch (e) { toast(e.message, 'error'); }
 };

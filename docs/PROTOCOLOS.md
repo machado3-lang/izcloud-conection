@@ -1168,6 +1168,9 @@ também reenvia quando `empregadores.DataAtualizacao > EmpresaEnviadaEm`.
 - Sem `limit`/`offset`: HTTP 400 `'limit' deve ser do tipo inteiro`.
 - `templates: true` devolve `templates` como **array de strings base64** (um por
   digital). Sem o parâmetro só vem `templates_count`.
+- O snapshot completo dos usuários do REP fica em `rep_usuarios` (inclusive os
+  de PIS/CPF curto, `valido = 0`); só os válidos viram `pessoas`. A aba REPs e
+  `GET /api/reps/:id/usuarios` mostram a contagem e a lista.
 - O cadastro traz `name`, `pis`, `code`, `registration`, `password`, `admin`,
   `rfid`, `bars`.
 - O usuário de número curto (ex.: `pis=1`/`123`) é o código de iDCloud, **não**
