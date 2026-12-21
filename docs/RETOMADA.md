@@ -3,6 +3,17 @@
 > **Este arquivo é o índice único para retomar o projeto.**
 > Snapshot de **25/09/2026**. Detalhes técnicos por completo no [`../README.md`](../README.md).
 >
+> **Sessão 20-21/12/2026 (mais recente):**
+> [`SESSAO-2026-12-21.md`](SESSAO-2026-12-21.md) — iDFace completo (sync
+> automática via push, fotos/face, empregador, editar/inativar/excluir),
+> ajustes de REPs, e **API de integração v1** (`integrar` com o Multicom Ponto).
+> Contrato em [`INTEGRACAO-API.md`](INTEGRACAO-API.md). A integração
+> `multicom_ponto` já foi criada em produção; próximo passo no projeto
+> `C:\Producao\sistema-de-pontos`.
+>
+> **iDFace fim a fim:** [`IDFACE-PONTO.md`](IDFACE-PONTO.md) — push,
+> auto-sync, face/foto, vínculo com empregador e API.
+>
 > **Retomada detalhada da sessão 04/11/2026:**
 > [`SESSAO-2026-11-04.md`](SESSAO-2026-11-04.md) — o que foi implementado,
 > validado no REP real, pendências e comandos para amanhã.

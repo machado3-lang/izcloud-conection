@@ -15,7 +15,7 @@ iZCloud (Railway)
    ├─ usuários + CPF/PIS + foto/face (timestamp, hash, base64)
    ├─ marcações (AFD 595/671 e access_logs)
    ├─ AFD bruto salvo em data/afd/<schema>/
-   └─ API para o sistema de pontos (MultiPonto / sistema próprio)
+   └─ API para o sistema de pontos (Multicom Ponto / sistema próprio)
 ```
 
 O iZCloud **não cadastra faces** nem envia usuários/biometria para o iDFace.

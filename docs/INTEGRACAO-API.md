@@ -68,6 +68,16 @@ POST /api/admin/integracoes/:id/credencial   (rotaciona; o secret antigo para de
 > Guarde `client_secret` no cofre/env do Multicom Ponto (`IZCLOUD_CLIENT_ID`,
 > `IZCLOUD_CLIENT_SECRET`). Ele nao e' recuperavel depois.
 
+### Validar a credencial
+
+```bash
+IZCLOUD_URL=https://SEU_HOST IZCLOUD_CLIENT_ID=... IZCLOUD_CLIENT_SECRET=... node test_integracao.mjs
+# opcional: --criar-tenant=teste-multicom   ou   --tenant=teste-multicom
+```
+
+O script troca credencial por token, lista os tenants da integracao e
+opcionalmente cria/consulta um tenant de teste.
+
 ## 3. Token
 
 ```http
