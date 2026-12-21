@@ -758,6 +758,58 @@ export async function vincularUsuario(pool, {
   return rows[0];
 }
 
+// Liga automaticamente os usuarios do iDFace aos funcionarios do iZCloud
+// (mesmo CPF ou PIS/registration, ou users.id = PIS). So cria vinculo novo
+// quando muda; mantem o historico versionado em idface_vinculos.
+export async function sincronizarVinculos(pool, idDispositivo) {
+  try {
+    const n = Number(idDispositivo);
+    const [devRows] = await pool.query(
+      'SELECT id, id_Empregador FROM idface_dispositivos WHERE id = ?', [n]
+    );
+    const dev = Array.isArray(devRows) ? devRows[0] : null;
+    const emp = Number(dev?.id_Empregador || 0);
+    const [userRows] = await pool.query(
+      'SELECT device_user_id, registration, cpf FROM idface_usuarios WHERE id_dispositivo = ?', [n]
+    );
+    if (!Array.isArray(userRows) || !userRows.length) return 0;
+    const [pRows] = emp
+      ? await pool.query(
+        'SELECT id_pessoa, PIS, CPF FROM pessoas WHERE ExcluidoDefinitivo = 0 AND id_Empregador = ?', [emp]
+      )
+      : await pool.query('SELECT id_pessoa, PIS, CPF FROM pessoas WHERE ExcluidoDefinitivo = 0');
+    if (!Array.isArray(pRows) || !pRows.length) return 0;
+    const porDoc = new Map();
+    for (const p of pRows) {
+      for (const d of [soDigitos(p.CPF), soDigitos(p.PIS)]) {
+        if (d && d.length > 6 && !porDoc.has(d)) porDoc.set(d, Number(p.id_pessoa));
+      }
+    }
+    const [vRows] = await pool.query(
+      'SELECT device_user_id, id_pessoa, documento FROM idface_vinculos WHERE id_dispositivo = ? AND valid_to IS NULL', [n]
+    );
+    const ativos = new Map((Array.isArray(vRows) ? vRows : []).map((v) => [Number(v.device_user_id), v]));
+    let criados = 0;
+    for (const u of userRows) {
+      const cpf = soDigitos(u.cpf);
+      const reg = soDigitos(u.registration);
+      const duid = String(u.device_user_id);
+      const idPessoa = (cpf && porDoc.get(cpf)) || (reg && porDoc.get(reg)) || porDoc.get(duid);
+      if (!idPessoa) continue;
+      const doc = cpf || reg || null;
+      const atual = ativos.get(Number(u.device_user_id));
+      if (atual && Number(atual.id_pessoa) === Number(idPessoa)
+          && String(atual.documento || '') === String(doc || '')) continue;
+      await vincularUsuario(pool, {
+        idDispositivo: n, deviceUserId: u.device_user_id, idPessoa,
+        documento: doc, origem: 'sync',
+      });
+      criados++;
+    }
+    return criados;
+  } catch { return 0; }
+}
+
 export async function listarVinculos(pool, idDispositivo) {
   const [rows] = await pool.query(
     `SELECT * FROM idface_vinculos WHERE id_dispositivo = ? ORDER BY valid_from DESC`,
@@ -826,7 +878,7 @@ export async function processarResultado(pool, {
   schema, dispositivo, comando, endpoint, response, erro, salvarArquivo,
 } = {}) {
   const resumo = {
-    endpoint, marcacoes: 0, usuarios: 0, fotos: 0, fotos_enfileiradas: 0,
+    endpoint, marcacoes: 0, usuarios: 0, fotos: 0, fotos_enfileiradas: 0, vinculos: 0,
     arquivo: null, sistema: false,
   };
   if (erro) {
@@ -873,6 +925,7 @@ export async function processarResultado(pool, {
       resumo.usuarios = await salvarUsuarios(
         pool, dispositivo.id, parseUsuarios(response)
       );
+      resumo.vinculos = await sincronizarVinculos(pool, dispositivo.id);
     } else if (object === 'c_users') {
       // O CPF fica em c_users no iDFace. Upsert direto: o comando de c_users
       // pode chegar antes do snapshot de users.
@@ -887,6 +940,7 @@ export async function processarResultado(pool, {
           [dispositivo.id, Number(c.user_id), c.cpf || null]
         );
       }
+      resumo.vinculos = await sincronizarVinculos(pool, dispositivo.id);
     }
     return resumo;
   }

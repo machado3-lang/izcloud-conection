@@ -2197,34 +2197,67 @@ async function abrirUsuariosRep(id) {
 }
 
 // ---------- Funcionários: vínculo ----------
-let V_REP = 0, V_PESSOAS = [], V_VINC = [], V_REPS = [], V_PENDING = null, BIO = {};
+let V_REP = 0, V_REP_TIPO = 'rep';
+let V_PESSOAS = [], V_VINC = [], V_REPS = [], V_IDFACES = [], V_PENDING = null, BIO = {};
 let E_EMPREGADORES = [], F_EMPREGADOR = 0;
+
+function montarOptionsRepsVinculo(keepKey) {
+  const sel = $('v_rep');
+  const filtroEmp = Number(F_EMPREGADOR) || 0;
+  const reps = (V_REPS || []).filter(r => Number(r.ativo ?? 1) === 1
+    && (!filtroEmp || Number(r.id_Empregador) === filtroEmp));
+  const idfaces = (V_IDFACES || []).filter(d => Number(d.ativo_num ?? d.ativo) === 1
+    && (!filtroEmp || Number(d.id_Empregador) === filtroEmp));
+  let html = '<option value="0">— Todos os equipamentos —</option>';
+  if (reps.length) {
+    html += '<optgroup label="iDClass (REP-C)">' + reps.map(r =>
+      `<option value="rep:${r.id_Equipamento}" data-tipo="rep" data-emp="${r.id_Empregador || 0}">${escHtml((r.Nome || 'REP') + ' · ' + (r.Serial || r.id_Equipamento))}</option>`
+    ).join('') + '</optgroup>';
+  }
+  if (idfaces.length) {
+    html += '<optgroup label="iDFace (coletor REP-P)">' + idfaces.map(d =>
+      `<option value="idface:${d.id}" data-tipo="idface" data-emp="${d.id_Empregador || 0}">${escHtml((d.nome || 'iDFace') + ' · ' + (d.serial || ('#' + d.id)))}</option>`
+    ).join('') + '</optgroup>';
+  }
+  sel.innerHTML = html;
+  const keys = [...sel.options].map(o => o.value);
+  if (keepKey && keys.includes(keepKey)) sel.value = keepKey;
+  else sel.value = '0';
+  const opt = sel.selectedOptions[0];
+  if (opt && opt.value !== '0') {
+    V_REP_TIPO = opt.dataset.tipo || 'rep';
+    V_REP = Number(String(opt.value).split(':')[1]) || 0;
+  } else { V_REP_TIPO = 'rep'; V_REP = 0; }
+}
+
 async function carregarVinculo() {
   if (!temEmpresa()) { $('v_list').innerHTML = '<p class="muted">Selecione uma empresa.</p>'; return; }
   try {
-    const [p, v, r] = await Promise.all([
+    const [p, v, r, f] = await Promise.all([
       api('/api/pessoas'), api('/api/pessoas/vinculos'), api('/api/reps'),
+      api('/api/idface/dispositivos').catch(() => []),
     ]);
     let e = [];
     try { e = await api('/api/empregadores'); } catch { e = []; }
-    V_PESSOAS = p; V_VINC = v; V_REPS = r; E_EMPREGADORES = e || [];
-    BIO = await api('/api/pessoas/biometria');
-    const sel = $('v_rep'); const keep = sel.value;
-    sel.innerHTML = '<option value="0">— Todos os REPs —</option>' + r.map(x => `<option value="${x.id_Equipamento}" data-emp="${x.id_Empregador || 0}">${x.id_Equipamento} · ${x.Nome || '-'}</option>`).join('');
-    sel.value = keep;
-    // Filtro por empregador (funcionários do mesmo empregador).
+    V_PESSOAS = p; V_VINC = v; V_REPS = r; V_IDFACES = f || []; E_EMPREGADORES = e || [];
+    BIO = await api('/api/pessoas/biometria').catch(() => ({}));
+    // Filtro por empregador (funcionários e equipamentos do mesmo empregador).
     const fSel = $('f_empregador'); const keepF = fSel.value;
     fSel.innerHTML = '<option value="0">— Todos —</option>' + E_EMPREGADORES.map(x => `<option value="${x.id_Empregador}">${x.RazaoSocial || x.CNPJ_CPF || ('Empregador ' + x.id_Empregador)}</option>`).join('');
     fSel.value = keepF || '0';
     F_EMPREGADOR = Number(fSel.value) || 0;
-    // Seletor do card "Adicionar funcionário".
+    const keepKey = V_REP ? `${V_REP_TIPO}:${V_REP}` : $('v_rep').value;
+    montarOptionsRepsVinculo(keepKey);
+    // Seletor do card "Adicionar funcionário" (somente iDClass: envia ao REP).
     const uSel = $('u_rep'); const keepU = uSel.value;
-    uSel.innerHTML = '<option value="0">— só salvar na nuvem —</option>' + r.map(x => `<option value="${x.id_Equipamento}" data-tipo="${x.REPType || ''}" data-emp="${x.id_Empregador || 0}">${x.id_Equipamento} · ${x.Nome || '-'}</option>`).join('');
+    uSel.innerHTML = '<option value="0">— só salvar na nuvem —</option>' + r
+      .filter(x => Number(x.ativo ?? 1) === 1)
+      .map(x => `<option value="${x.id_Equipamento}" data-tipo="${x.REPType || ''}" data-emp="${x.id_Empregador || 0}">${x.id_Equipamento} · ${x.Nome || '-'}</option>`).join('');
     uSel.value = keepU;
     const ue = $('u_empregador'); const keepE = ue.value;
     ue.innerHTML = '<option value="0">- sem empregador -</option>' + E_EMPREGADORES.map(x => `<option value="${x.id_Empregador}">${x.RazaoSocial || x.CNPJ_CPF || ('Empregador ' + x.id_Empregador)}</option>`).join('');
     ue.value = keepE || '0';
-    renderVinculo();
+    await renderVinculo();
   } catch (e) { $('v_list').innerHTML = '<div class="msg err">' + e.message + '</div>'; }
 }
 function repNome(id) { const r = V_REPS.find(x => x.id_Equipamento === id); return r ? (r.Nome || ('REP ' + id)) : ('REP ' + id); }
@@ -2235,8 +2268,92 @@ function bioPills(id) {
   if (b.face) parts.push(`<span class="pill g">F:${b.face}</span>`);
   return parts.length ? parts.join(' ') : '<span class="muted">—</span>';
 }
-function renderVinculo() {
+async function verFotoIdface(idDisp, deviceUserId) {
+  try {
+    const res = await fetch(`${API}/api/idface/usuarios/${idDisp}/${deviceUserId}/foto`, { headers: authHeaders() });
+    if (!res.ok) {
+      let d = {}; try { d = await res.json(); } catch { /* texto */ }
+      throw new Error(d.error || ('HTTP ' + res.status));
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    overlay.innerHTML = `<div class="glass-card" style="max-width:560px;width:92%;padding:1.5rem;text-align:center;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+        <h3 style="margin:0;">Foto/face — usuário ${escHtml(String(deviceUserId))}</h3>
+        <button id="vfoto_x" type="button" style="background:none;border:none;color:var(--text-muted);cursor:pointer;font-size:1.2rem;">✕</button>
+      </div>
+      <img src="${url}" alt="Foto do usuário" style="max-width:100%;max-height:65vh;border-radius:10px;" />
+      <div style="margin-top:14px;display:flex;gap:.75rem;justify-content:center;">
+        <a class="btn-primary" href="${url}" download="face_${idDisp}_${deviceUserId}.jpg" style="text-decoration:none;">Baixar foto</a>
+        <button class="btn-ghost" id="vfoto_close" type="button">Fechar</button>
+      </div>
+    </div>`;
+    document.body.appendChild(overlay);
+    const fechar = () => { overlay.remove(); URL.revokeObjectURL(url); };
+    overlay.querySelector('#vfoto_x').onclick = fechar;
+    overlay.querySelector('#vfoto_close').onclick = fechar;
+    overlay.onclick = (ev) => { if (ev.target === overlay) fechar(); };
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+async function renderVinculo() {
   const box = $('v_list');
+  if (V_REP_TIPO === 'idface' && V_REP > 0) {
+    const disp = (V_IDFACES || []).find(d => Number(d.id) === Number(V_REP));
+    $('v_savebox').style.display = 'none';
+    box.innerHTML = '<p class="muted">Carregando usuários do iDFace…</p>';
+    try {
+      const [users, vincs] = await Promise.all([
+        api('/api/idface/dispositivos/' + V_REP + '/usuarios'),
+        api('/api/idface/dispositivos/' + V_REP + '/vinculos').catch(() => []),
+      ]);
+      if (!(V_REP_TIPO === 'idface' && Number(V_REP) === Number(disp?.id || V_REP))) return;
+      const ativos = new Map();
+      for (const v of (vincs || [])) if (!v.valid_to) ativos.set(Number(v.device_user_id), v);
+      const pessoasPorId = new Map((V_PESSOAS || []).map(p => [Number(p.id_pessoa), p]));
+      const soDig = (x) => String(x || '').replace(/\D/g, '');
+      const acharPessoa = (u) => {
+        const v = ativos.get(Number(u.device_user_id));
+        if (v && v.id_pessoa) {
+          return pessoasPorId.get(Number(v.id_pessoa)) || { id_pessoa: v.id_pessoa, Nome: 'Funcionário #' + v.id_pessoa };
+        }
+        const cpf = soDig(u.cpf), reg = soDig(u.registration), duid = soDig(u.device_user_id);
+        return (V_PESSOAS || []).find(p =>
+          (cpf && soDig(p.CPF) === cpf) || (reg && soDig(p.PIS) === reg) || (duid && soDig(p.PIS) === duid)
+        ) || null;
+      };
+      const lista = users || [];
+      const comFoto = lista.filter(u => Number(u.tem_foto) === 1).length;
+      const vinculados = lista.filter(u => acharPessoa(u)).length;
+      const empNome = disp?.Empregador || (E_EMPREGADORES.find(e => Number(e.id_Empregador) === Number(disp?.id_Empregador))?.RazaoSocial) || '';
+      const resumo = `<p class="muted" style="margin-bottom:8px;">iDFace <b>${escHtml(disp?.nome || '')}</b>` +
+        (empNome ? ` · empregador ${escHtml(empNome)}` : '') +
+        `: <b>${lista.length}</b> usuário(s) no equipamento · <b>${comFoto}</b> com foto/face · <b>${vinculados}</b> vinculado(s) a funcionário(s) do iZCloud. ` +
+        `O iDFace é coletor/ponte: não recebe funcionários do iZCloud.</p>`;
+      if (!lista.length) {
+        box.innerHTML = resumo + '<p class="muted">Nenhum usuário sincronizado deste iDFace ainda. Use o botão <b>Sincronizar</b> no cartão do iDFace (aba REPs) ou aguarde o próximo push.</p>';
+        return;
+      }
+      box.innerHTML = resumo + '<div class="data-table-container"><table class="data-table"><thead><tr>' +
+        '<th>device_user_id</th><th>Nome</th><th>PIS/Matrícula</th><th>CPF</th><th>Foto/Face</th><th>Funcionário no iZCloud</th></tr></thead><tbody>' +
+        lista.map((u) => {
+          const p = acharPessoa(u);
+          const foto = Number(u.tem_foto) === 1
+            ? `<span class="pill g">foto</span> <button class="btn-ghost" type="button" data-foto-idface="${disp?.id || V_REP}" data-foto-user="${escHtml(String(u.device_user_id))}">Ver foto</button>`
+            : '<span class="muted">sem foto</span>';
+          return `<tr><td>${u.device_user_id}</td><td>${escHtml(u.nome || '-')}</td><td>${escHtml(u.registration || '-')}</td>` +
+            `<td>${escHtml(u.cpf || '-')}</td><td>${foto}</td>` +
+            `<td>${p ? `<b>${escHtml(p.Nome || '-')}</b> <span class="muted">#${p.id_pessoa}</span>` : '<span class="muted">não vinculado</span>'}</td></tr>`;
+        }).join('') + '</tbody></table></div>';
+      box.querySelectorAll('button[data-foto-idface]').forEach((b) => {
+        b.onclick = () => verFotoIdface(Number(b.dataset.fotoIdface), b.dataset.fotoUser);
+      });
+    } catch (e) { box.innerHTML = '<div class="msg err">' + escHtml(e.message) + '</div>'; }
+    return;
+  }
+
   const pessoas = F_EMPREGADOR
     ? V_PESSOAS.filter(p => Number(p.id_Empregador) === Number(F_EMPREGADOR))
     : V_PESSOAS;
@@ -2251,7 +2368,10 @@ function renderVinculo() {
     const tot = V_REPS.reduce((s, r) => s + (Number(r.usuarios_rep) || 0), 0);
     const val = V_REPS.reduce((s, r) => s + (Number(r.usuarios_validos) || 0), 0);
     const ign = V_REPS.reduce((s, r) => s + (Number(r.usuarios_ignorados) || 0), 0);
-    resumo = `<p class="muted" style="margin-bottom:8px;">Funcionários no iZCloud: <b>${V_PESSOAS.length}</b> · usuários nos REPs: <b>${tot}</b> (${val} válidos, ${ign} ignorados por PIS/CPF curto).</p>`;
+    const idfAtivos = (V_IDFACES || []).filter(d => Number(d.ativo_num ?? d.ativo) === 1
+      && (!F_EMPREGADOR || Number(d.id_Empregador) === Number(F_EMPREGADOR)));
+    resumo = `<p class="muted" style="margin-bottom:8px;">Funcionários no iZCloud: <b>${V_PESSOAS.length}</b> · usuários nos REPs iDClass: <b>${tot}</b> (${val} válidos, ${ign} ignorados por PIS/CPF curto)` +
+      (idfAtivos.length ? ` · iDFace(s): <b>${idfAtivos.length}</b> (selecione acima para ver usuários/fotos)` : '') + '.</p>';
   }
   if (!pessoas.length) {
     box.innerHTML = resumo + '<p class="muted">Nenhum funcionário cadastrado' + (F_EMPREGADOR ? ' para este empregador' : '') + '. Use o card abaixo para adicionar.</p>';
@@ -2283,21 +2403,31 @@ function renderVinculo() {
   }
 }
 $('v_rep').onchange = () => {
-  V_REP = Number($('v_rep').value);
+  const sel = $('v_rep');
+  const val = sel.value || '0';
   V_PENDING = null;
-  const opt = $('v_rep').selectedOptions[0];
-  const emp = Number(opt?.dataset?.emp || 0);
-  if (V_REP && emp) { F_EMPREGADOR = emp; $('f_empregador').value = String(emp); }
+  if (val === '0') { V_REP = 0; V_REP_TIPO = 'rep'; }
+  else {
+    const [tipo, id] = val.split(':');
+    V_REP_TIPO = tipo || 'rep';
+    V_REP = Number(id) || 0;
+    const opt = sel.selectedOptions[0];
+    const emp = Number(opt?.dataset?.emp || 0);
+    if (emp) { F_EMPREGADOR = emp; $('f_empregador').value = String(emp); montarOptionsRepsVinculo(val); }
+  }
   renderVinculo();
 };
 $('f_empregador').onchange = () => {
   F_EMPREGADOR = Number($('f_empregador').value) || 0;
   V_PENDING = null;
+  const keepKey = V_REP ? `${V_REP_TIPO}:${V_REP}` : '0';
+  montarOptionsRepsVinculo(keepKey);
   renderVinculo();
 };
 $('v_refresh').onclick = carregarVinculo;
 $('v_save').onclick = async () => {
-  try { await api('/api/reps/' + V_REP + '/funcionarios', { method: 'PUT', body: JSON.stringify({ ids: [...V_PENDING] }) }); V_PENDING = null; toast('Vínculos salvos no REP ' + V_REP + '.', 'success'); await carregarVinculo(); }
+  if (V_REP_TIPO !== 'rep' || !V_REP) { toast('Selecione um REP iDClass para salvar vínculos.', 'error'); return; }
+  try { await api('/api/reps/' + V_REP + '/funcionarios', { method: 'PUT', body: JSON.stringify({ ids: [...(V_PENDING || [])] }) }); V_PENDING = null; toast('Vínculos salvos no REP ' + V_REP + '.', 'success'); await carregarVinculo(); }
   catch (e) { toast(e.message, 'error'); }
 };
 $('u_port').onchange = () => { $('u_doclabel').textContent = $('u_port').value === '671' ? 'CPF' : 'PIS'; };
@@ -2326,6 +2456,7 @@ $('u_send').onclick = async () => {
 $('s_import').onclick = async () => {
   if (!temEmpresa()) { toast('Selecione uma empresa.', 'error'); return; }
   if (V_REP === 0) { toast('Selecione um REP na lista acima.', 'error'); return; }
+  if (V_REP_TIPO === 'idface') { toast('O iDFace sincroniza por push. Use Sincronizar na aba REPs.', 'error'); return; }
   try {
     const r = await api('/api/reps/' + V_REP + '/importar', { method: 'POST', body: JSON.stringify({}) });
     const emp = r.empresa ? `empresa "${r.empresa.RazaoSocial || ''}", ` : '';
@@ -2336,6 +2467,7 @@ $('s_import').onclick = async () => {
 $('s_push').onclick = async () => {
   if (!temEmpresa()) { toast('Selecione uma empresa.', 'error'); return; }
   if (V_REP === 0) { toast('Selecione um REP na lista acima.', 'error'); return; }
+  if (V_REP_TIPO === 'idface') { toast('O iDFace é coletor/ponte e não recebe funcionários do iZCloud.', 'error'); return; }
   try {
     const r = await api('/api/pessoas/sincronizar', { method: 'POST', body: JSON.stringify({ idEquipamento: V_REP }) });
     toast(`Enviados ${r.enviados} funcionarios ao REP.`, 'success');

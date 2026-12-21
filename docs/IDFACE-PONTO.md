@@ -192,6 +192,16 @@ A auditoria (`idface_resultados`) grava a resposta de `user_get_image_list`
 > Se o equipamento estiver com `keep_user_image=0`, a foto é removida após o
 > cadastro facial e só resta o timestamp/indicação de imagem.
 
+### 4.0 Visualização na aba Funcionários
+
+Na aba **Funcionários**, o seletor de equipamento agora agrupa **iDClass
+(REP-C)** e **iDFace (coletor REP-P)** e é filtrado pelo empregador escolhido.
+Ao selecionar um iDFace, a tela mostra os usuários sincronizados do aparelho
+(`device_user_id`, nome, PIS/matrícula, CPF), indica quem tem **foto/face**,
+permite **Ver foto** (busca a imagem no iZCloud) e mostra o funcionário do
+iZCloud vinculado (por `idface_vinculos` ou match automático de CPF/PIS).
+O iDFace não recebe funcionários do iZCloud; ele é coletor/ponte.
+
 ### 4.1 API de leitura para o sistema de pontos
 
 Autenticação igual ao resto do iZCloud: JWT `Bearer` ou Basic da empresa +

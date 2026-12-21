@@ -612,7 +612,7 @@ app.post(['/api/idface/:schema/:token/result', '/api/idface/:token/result'], asy
       console.log(`[idface] resultado disp=${dispositivo.id} endpoint=${epEfetivo || '?'}` +
         (erro ? ` ERRO=${String(erro).slice(0, 120)}` : '') +
         ` marcacoes=${resumo.marcacoes} usuarios=${resumo.usuarios} fotos=${resumo.fotos}` +
-        ` fotos_enfileiradas=${resumo.fotos_enfileiradas}` +
+        ` fotos_enfileiradas=${resumo.fotos_enfileiradas} vinculos=${resumo.vinculos}` +
         (resumo.arquivo?.id ? ` arquivo=${resumo.arquivo.id}` : ''));
     }
     return res.json({ ok: true, resultados });
