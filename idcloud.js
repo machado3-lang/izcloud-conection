@@ -37,6 +37,7 @@ export class IdCloudClient {
       "q.Nome, q.utc_Equipamento, q.statusPapel, q.qtdePessoas, q.qtdeDigitais, q.IpAddress, q.Porta, q.REPType, q.ModoConexao, COALESCE(q.TipoEquipamento, 'idclass') AS TipoEquipamento, " +
       'IF(q.Ativo IS NULL OR q.Ativo = 1, 1, 0) AS ativo, ' +
       'q.id_Empregador, e.RazaoSocial AS Empregador, e.CNPJ_CPF AS EmpregadorDoc, e.CEI AS EmpregadorCEI, ' +
+      'q.origem_sistema, q.id_integracao, q.external_id, ' +
       '(SELECT COUNT(*) FROM rep_usuarios ru WHERE ru.id_Equipamento = q.id_Equipamento) AS usuarios_rep, ' +
       '(SELECT COUNT(*) FROM rep_usuarios ru WHERE ru.id_Equipamento = q.id_Equipamento AND ru.valido = 1) AS usuarios_validos, ' +
       '(SELECT COUNT(*) FROM rep_usuarios ru WHERE ru.id_Equipamento = q.id_Equipamento AND ru.valido = 0) AS usuarios_ignorados, ' +

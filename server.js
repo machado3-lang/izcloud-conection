@@ -13,6 +13,7 @@ import { gerarPorPeriodo } from './afd.js';
 import { sincronizarAfd, coletarAfdRep, iniciarPoller } from './sync.js';
 import { salvarArquivoAfd, listarArquivos, lerArquivoAfd } from './afdStore.js';
 import * as idface from './idface.js';
+import * as integracao from './integracao.js';
 import { getCorePool, getTenantPool, verificarConexaoCore, inicializarCore, criarCliente, listarClientes, criarUsuario, listarUsuarios, removerUsuario, criarConta, verificarConta, buscarConta, existeAdmin, listarEmpresas, criarEmpresa, atualizarEmpresa, listarContas, atualizarConta, resetarSenhaConta, listarTodasEmpresas, atualizarEmpresaAdmin, auditar, listarAuditoria, aplicarMigracoesTenant, gerarCredencialRep, listarCapturasRep, limparCapturasRep,
   estadoColetaRep, listarColetasRep, migrarTenantsExistentes, verificarSenhaAtual, limparCacheSerialReps } from './core.js';
 import { login, authTenant, authConta, authAdmin, adminKey, requireAdmin, requireTenantAdmin, limiteTentativas, registrarFalha, limparFalhas, validarLogin, validarSenha } from './auth.js';
@@ -339,6 +340,39 @@ app.post('/api/admin/bootstrap', adminKey, async (req, res) => {
 // =====================================================================
 app.use('/api/admin', authAdmin);
 
+// ---------- Administracao das integracoes (sistemas de pontos parceiros) ----------
+app.get('/api/admin/integracoes', async (req, res) => {
+  try { res.json(await integracao.listarIntegracoes()); }
+  catch (e) { res.status(502).json({ error: e.message }); }
+});
+
+app.post('/api/admin/integracoes', async (req, res) => {
+  try {
+    const r = await integracao.criarIntegracao(req.body || {});
+    await auditar({
+      id_conta: req.admin.id_conta, acao: 'integracao_criada', alvo: r.slug,
+      detalhes: `integracao ${r.nome} (id ${r.id})`, ip: req.ip,
+    });
+    res.status(201).json(r);
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+app.get('/api/admin/integracoes/:id/tenants', async (req, res) => {
+  try { res.json(await integracao.listarTenantsIntegracao(req.params.id)); }
+  catch (e) { res.status(502).json({ error: e.message }); }
+});
+
+app.post('/api/admin/integracoes/:id/credencial', async (req, res) => {
+  try {
+    const r = await integracao.rotacionarCredencial(req.params.id);
+    await auditar({
+      id_conta: req.admin.id_conta, acao: 'integracao_credencial_rotacionada',
+      alvo: String(req.params.id), detalhes: 'nova credencial gerada', ip: req.ip,
+    });
+    res.json(r);
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
 const CAMPOS_EMPRESA = ['razao_social', 'nome_empresa', 'tipo_documento', 'cnpj', 'cei', 'endereco', 'responsavel_nome', 'responsavel_cpf'];
 function camposEmpresa(body) {
   const out = {};
@@ -619,6 +653,224 @@ app.post(['/api/idface/:schema/:token/result', '/api/idface/:token/result'], asy
   } catch (e) {
     return res.status(500).json({ error: e.message });
   }
+});
+
+// ---------- API de integracao server-to-server (Multicom Ponto etc.) ----------
+// Credenciais proprias da integracao; nunca usa login do cliente nem chave admin.
+app.post('/api/integracoes/v1/token', async (req, res) => {
+  try {
+    const { client_id, client_secret } = req.body || {};
+    const int = await integracao.autenticarCredencial(client_id, client_secret);
+    if (!int) return res.status(401).json({ error: 'Credenciais de integracao invalidas' });
+    const token = integracao.emitirToken(int);
+    res.json({
+      access_token: token, token_type: 'Bearer', expires_in: 7200,
+      integracao: { slug: int.slug, nome: int.nome },
+    });
+  } catch (e) { res.status(502).json({ error: e.message }); }
+});
+
+app.use('/api/integracoes/v1', integracao.authIntegracao);
+
+function erroIntegracao(res, e, statusPadrao = 400) {
+  const msg = String(e?.message || e || 'erro');
+  const status = e?.status || statusPadrao;
+  res.status(status).json({ error: msg });
+}
+
+async function comTenantIntegracao(req, res, fn) {
+  try {
+    const t = await integracao.buscarTenant(req.integracao, req.params.externalTenantId);
+    if (!t) return res.status(404).json({ error: 'Empresa (tenant) nao encontrada para esta integracao' });
+    const pool = getTenantPool(t.schema_name);
+    return await fn(t, pool);
+  } catch (e) { return erroIntegracao(res, e, 400); }
+}
+
+app.get('/api/integracoes/v1/empresas', async (req, res) => {
+  try { res.json(await integracao.listarEmpresasIntegracao(req.integracao)); }
+  catch (e) { erroIntegracao(res, e, 502); }
+});
+
+app.post('/api/integracoes/v1/empresas', async (req, res) => {
+  try {
+    const r = await integracao.provisionarEmpresa(req.integracao, req.body || {});
+    await integracao.registrarAuditoria({
+      idIntegracao: req.integracao.id, schema: r.tenant,
+      acao: r.novo ? 'empresa_criada' : 'empresa_consultada',
+      entidade: 'empresa', idRegistro: r.external_tenant_id, detalhes: r, ip: req.ip,
+    });
+    res.status(r.novo ? 201 : 200).json({ ok: true, ...r });
+  } catch (e) { erroIntegracao(res, e, 400); }
+});
+
+app.get('/api/integracoes/v1/empresas/:externalTenantId', async (req, res) => {
+  await comTenantIntegracao(req, res, async (t, pool) => {
+    res.json({ ...t, resumo: await integracao.resumoEmpresa(pool) });
+  });
+});
+
+// Empregadores
+app.get('/api/integracoes/v1/empresas/:externalTenantId/empregadores', async (req, res) => {
+  await comTenantIntegracao(req, res, async (t, pool) => {
+    res.json(await integracao.listarEmpregadores(pool));
+  });
+});
+
+app.post('/api/integracoes/v1/empresas/:externalTenantId/empregadores', async (req, res) => {
+  await comTenantIntegracao(req, res, async (t, pool) => {
+    const r = await integracao.upsertEmpregador(pool, req.integracao, req.body?.external_id, req.body || {});
+    await integracao.registrarAuditoria({
+      idIntegracao: req.integracao.id, schema: t.schema_name, acao: r.criado ? 'empregador_criado' : 'empregador_atualizado',
+      entidade: 'empregador', idRegistro: r.external_id, detalhes: r, ip: req.ip,
+    });
+    res.status(r.criado ? 201 : 200).json({ ok: true, ...r });
+  });
+});
+
+app.put('/api/integracoes/v1/empresas/:externalTenantId/empregadores/:externalId', async (req, res) => {
+  await comTenantIntegracao(req, res, async (t, pool) => {
+    const r = await integracao.upsertEmpregador(pool, req.integracao, req.params.externalId, req.body || {});
+    await integracao.registrarAuditoria({
+      idIntegracao: req.integracao.id, schema: t.schema_name, acao: 'empregador_atualizado',
+      entidade: 'empregador', idRegistro: r.external_id, detalhes: r, ip: req.ip,
+    });
+    res.json({ ok: true, ...r });
+  });
+});
+
+// Funcionarios
+app.get('/api/integracoes/v1/empresas/:externalTenantId/funcionarios', async (req, res) => {
+  await comTenantIntegracao(req, res, async (t, pool) => {
+    res.json(await integracao.listarFuncionarios(pool));
+  });
+});
+
+app.post('/api/integracoes/v1/empresas/:externalTenantId/funcionarios', async (req, res) => {
+  await comTenantIntegracao(req, res, async (t, pool) => {
+    const r = await integracao.upsertFuncionario(pool, req.integracao, req.body?.external_id, req.body || {});
+    await integracao.registrarAuditoria({
+      idIntegracao: req.integracao.id, schema: t.schema_name, acao: r.criado ? 'funcionario_criado' : 'funcionario_atualizado',
+      entidade: 'funcionario', idRegistro: r.external_id, detalhes: r, ip: req.ip,
+    });
+    res.status(r.criado ? 201 : 200).json({ ok: true, ...r });
+  });
+});
+
+app.put('/api/integracoes/v1/empresas/:externalTenantId/funcionarios/:externalId', async (req, res) => {
+  await comTenantIntegracao(req, res, async (t, pool) => {
+    const r = await integracao.upsertFuncionario(pool, req.integracao, req.params.externalId, req.body || {});
+    await integracao.registrarAuditoria({
+      idIntegracao: req.integracao.id, schema: t.schema_name, acao: 'funcionario_atualizado',
+      entidade: 'funcionario', idRegistro: r.external_id, detalhes: r, ip: req.ip,
+    });
+    res.json({ ok: true, ...r });
+  });
+});
+
+// REPs iDClass
+app.get('/api/integracoes/v1/empresas/:externalTenantId/reps', async (req, res) => {
+  await comTenantIntegracao(req, res, async (t, pool) => {
+    res.json(await integracao.listarReps(pool));
+  });
+});
+
+app.post('/api/integracoes/v1/empresas/:externalTenantId/reps', async (req, res) => {
+  await comTenantIntegracao(req, res, async (t, pool) => {
+    const r = await integracao.upsertRep(pool, req.integracao, req.body?.external_id, req.body || {});
+    await integracao.registrarAuditoria({
+      idIntegracao: req.integracao.id, schema: t.schema_name, acao: r.criado ? 'rep_criado' : 'rep_atualizado',
+      entidade: 'rep', idRegistro: r.external_id, detalhes: r, ip: req.ip,
+    });
+    res.status(r.criado ? 201 : 200).json({ ok: true, ...r });
+  });
+});
+
+app.put('/api/integracoes/v1/empresas/:externalTenantId/reps/:externalId', async (req, res) => {
+  await comTenantIntegracao(req, res, async (t, pool) => {
+    const r = await integracao.upsertRep(pool, req.integracao, req.params.externalId, req.body || {});
+    await integracao.registrarAuditoria({
+      idIntegracao: req.integracao.id, schema: t.schema_name, acao: 'rep_atualizado',
+      entidade: 'rep', idRegistro: r.external_id, detalhes: r, ip: req.ip,
+    });
+    res.json({ ok: true, ...r });
+  });
+});
+
+// iDFaces
+function comPushBaseIdface(req, schema, d) {
+  const base = `${basePublica(req)}/api/idface/${schema}/${d.token}`;
+  return { ...d, push_base: base, push_url: `${base}/push` };
+}
+
+app.get('/api/integracoes/v1/empresas/:externalTenantId/idfaces', async (req, res) => {
+  await comTenantIntegracao(req, res, async (t, pool) => {
+    const rows = await integracao.listarIdfaces(pool);
+    res.json(rows.map((d) => comPushBaseIdface(req, t.schema_name, d)));
+  });
+});
+
+app.post('/api/integracoes/v1/empresas/:externalTenantId/idfaces', async (req, res) => {
+  await comTenantIntegracao(req, res, async (t, pool) => {
+    const r = await integracao.upsertIdface(pool, req.integracao, req.body?.external_id, req.body || {});
+    await integracao.registrarAuditoria({
+      idIntegracao: req.integracao.id, schema: t.schema_name, acao: r.criado ? 'idface_criado' : 'idface_atualizado',
+      entidade: 'idface', idRegistro: r.external_id, detalhes: { id: r.id, serial: r.serial, device_id: r.device_id }, ip: req.ip,
+    });
+    res.status(r.criado ? 201 : 200).json({ ok: true, ...comPushBaseIdface(req, t.schema_name, r) });
+  });
+});
+
+app.put('/api/integracoes/v1/empresas/:externalTenantId/idfaces/:externalId', async (req, res) => {
+  await comTenantIntegracao(req, res, async (t, pool) => {
+    const r = await integracao.upsertIdface(pool, req.integracao, req.params.externalId, req.body || {});
+    await integracao.registrarAuditoria({
+      idIntegracao: req.integracao.id, schema: t.schema_name, acao: 'idface_atualizado',
+      entidade: 'idface', idRegistro: r.external_id, detalhes: { id: r.id, serial: r.serial, device_id: r.device_id }, ip: req.ip,
+    });
+    res.json({ ok: true, ...comPushBaseIdface(req, t.schema_name, r) });
+  });
+});
+
+app.get('/api/integracoes/v1/empresas/:externalTenantId/idfaces/:externalId/usuarios', async (req, res) => {
+  await comTenantIntegracao(req, res, async (t, pool) => {
+    const ext = String(req.params.externalId);
+    const [rows] = await pool.query(
+      'SELECT id FROM idface_dispositivos WHERE id_integracao = ? AND external_id = ? LIMIT 1',
+      [req.integracao.id, ext]
+    );
+    if (!rows.length) return res.status(404).json({ error: 'iDFace nao encontrado' });
+    const comFoto = /^(1|true|sim)$/i.test(String(req.query.comFoto || req.query.foto || ''));
+    res.json(await integracao.listarUsuariosIdface(pool, rows[0].id, { comFoto }));
+  });
+});
+
+app.post('/api/integracoes/v1/empresas/:externalTenantId/idfaces/:externalId/sincronizar', async (req, res) => {
+  await comTenantIntegracao(req, res, async (t, pool) => {
+    const ext = String(req.params.externalId);
+    const [rows] = await pool.query(
+      'SELECT * FROM idface_dispositivos WHERE id_integracao = ? AND external_id = ? LIMIT 1',
+      [req.integracao.id, ext]
+    );
+    if (!rows.length) return res.status(404).json({ error: 'iDFace nao encontrado' });
+    const [pend] = await pool.query(
+      `SELECT COUNT(*) AS n FROM idface_comandos
+        WHERE id_dispositivo = ? AND status IN ('pendente','entregue')`, [rows[0].id]
+    );
+    if (Number(pend?.[0]?.n || 0) > 0) return res.json({ ok: true, comandos: [], aviso: 'Ja existe sincronizacao na fila.' });
+    const comandos = await idface.enfileirarCicloSync(pool, rows[0], { forcar: true });
+    res.json({ ok: true, comandos, aviso: 'O equipamento executa no proximo poll.' });
+  });
+});
+
+// Marcacoes unificadas (iDClass + iDFace) para o sistema de pontos
+app.get('/api/integracoes/v1/empresas/:externalTenantId/marcacoes', async (req, res) => {
+  await comTenantIntegracao(req, res, async (t, pool) => {
+    const { desde, ate, inicio, fim, limite } = req.query;
+    res.json(await integracao.listarMarcacoes(pool, {
+      desde: desde || inicio || null, ate: ate || fim || null, limite,
+    }));
+  });
 });
 
 // Todas as rotas abaixo exigem autenticacao e sao ESCOPADAS ao tenant do cliente.

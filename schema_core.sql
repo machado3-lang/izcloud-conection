@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS clientes (
   endereco          VARCHAR(200),
   responsavel_nome  VARCHAR(120),
   responsavel_cpf   VARCHAR(20),
+  origem_sistema    VARCHAR(40) DEFAULT 'izcloud_web',
   ativo             BIT DEFAULT 1,
   criado_em         DATETIME
 );
@@ -91,6 +92,59 @@ CREATE TABLE IF NOT EXISTS capturas_rep (
   corte       TINYINT DEFAULT 0,
   criado_em   DATETIME,
   KEY idx_data (criado_em)
+);
+
+-- Integracoes (Multicom Ponto, Secullum Web, etc.) que usam a API de integracao.
+-- A credencial e' server-to-server: client_id + client_secret (hash scrypt).
+CREATE TABLE IF NOT EXISTS integracoes (
+  id           INT AUTO_INCREMENT PRIMARY KEY,
+  slug         VARCHAR(40) NOT NULL UNIQUE,     -- ex.: multicom_ponto, secullum_web
+  nome         VARCHAR(120),
+  escopos      TEXT,                            -- CSV/JSON de escopos permitidos
+  webhook_url  VARCHAR(255),
+  ativo        BIT DEFAULT 1,
+  criado_em    DATETIME
+);
+
+CREATE TABLE IF NOT EXISTS integracao_credenciais (
+  id             INT AUTO_INCREMENT PRIMARY KEY,
+  id_integracao  INT NOT NULL,
+  client_id      VARCHAR(80) NOT NULL UNIQUE,
+  secret_hash    VARCHAR(255) NOT NULL,
+  ativo          BIT DEFAULT 1,
+  ultimo_uso     DATETIME,
+  criado_em      DATETIME,
+  KEY idx_int (id_integracao)
+);
+
+-- Mapeia o tenant do iZCloud (schema MySQL) ao id externo do sistema de origem.
+CREATE TABLE IF NOT EXISTS integracao_tenants (
+  id                  INT AUTO_INCREMENT PRIMARY KEY,
+  id_integracao       INT NOT NULL,
+  id_cliente          INT NOT NULL,
+  schema_name         VARCHAR(64) NOT NULL,
+  external_tenant_id  VARCHAR(120) NOT NULL,
+  nome                VARCHAR(160),
+  ativo               BIT DEFAULT 1,
+  criado_em           DATETIME,
+  atualizado_em       DATETIME,
+  UNIQUE KEY uq_int_ext (id_integracao, external_tenant_id),
+  KEY idx_cliente (id_cliente),
+  KEY idx_schema (schema_name)
+);
+
+CREATE TABLE IF NOT EXISTS integracao_auditoria (
+  id             BIGINT AUTO_INCREMENT PRIMARY KEY,
+  id_integracao  INT,
+  schema_name    VARCHAR(64),
+  acao           VARCHAR(60),
+  entidade       VARCHAR(40),
+  id_registro    VARCHAR(80),
+  detalhes       TEXT,
+  ip             VARCHAR(45),
+  criado_em      DATETIME,
+  KEY idx_int_data (id_integracao, criado_em),
+  KEY idx_schema_data (schema_name, criado_em)
 );
 
 -- MIGRACOES p/ core ja existente (rode no MySQL da nuvem, ou deixe o app

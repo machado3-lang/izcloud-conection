@@ -23,6 +23,9 @@ CREATE TABLE IF NOT EXISTS equipamentos (
   Passcode VARCHAR(100),
   REPType CHAR(4),            -- '1510' ou '671' (auto-detectado ou manual)
   TipoEquipamento VARCHAR(20) DEFAULT 'idclass', -- idclass | idclass_facial | idface
+  origem_sistema VARCHAR(32) DEFAULT 'izcloud_web',
+  id_integracao INT,
+  external_id VARCHAR(120),
   Ativo BIT DEFAULT 1,        -- 0 = inativado (para o sync; historico preservado)
   EmpresaEnviadaEm DATETIME,  -- ultima vez que o empregador foi gravado no REP
   ModoConexao ENUM('nuvem_puxa','rep_empurra') DEFAULT 'nuvem_puxa',
@@ -43,6 +46,9 @@ CREATE TABLE IF NOT EXISTS empregadores (
   CEI VARCHAR(20),
   CPF VARCHAR(20),
   ResponsavelCPF VARCHAR(20),
+  origem_sistema VARCHAR(32) DEFAULT 'izcloud_web',
+  id_integracao INT,
+  external_id VARCHAR(120),
   DataAtualizacao DATETIME
 );
 
@@ -85,6 +91,9 @@ CREATE TABLE IF NOT EXISTS pessoas (
   DataAtualizacao DATETIME,
   id_departamento INT,
   id_Empregador INT,
+  origem_sistema VARCHAR(32) DEFAULT 'izcloud_web',
+  id_integracao INT,
+  external_id VARCHAR(120),
   INDEX idx_pis (PIS),
   INDEX idx_cpf (CPF),
   INDEX idx_dep (id_departamento),
@@ -213,6 +222,9 @@ CREATE TABLE IF NOT EXISTS idface_dispositivos (
   serial VARCHAR(32),
   idcloud_code VARCHAR(32),
   nome VARCHAR(100),
+  origem_sistema VARCHAR(32) DEFAULT 'izcloud_web',
+  id_integracao INT,
+  external_id VARCHAR(120),
   id_Empregador INT,                    -- empregador dono do coletor (pode ter varios REPs)
   id_Equipamento BIGINT,                -- vinculo opcional com equipamentos (mesma empresa)
   portaria CHAR(4) DEFAULT '671',       -- '595' (PIS/1510-like) ou '671' (CPF)

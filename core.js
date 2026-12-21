@@ -59,7 +59,8 @@ const COLUNAS_ESPERADAS = {
 // Tabelas que o app exige. Se `usuarios` faltar, o SELECT do login estoura com
 // ER_NO_SUCH_TABLE e TODO login devolve 503. A ordem de criacao no
 // schema_core.sql importa: um CREATE que falhe nao pode impedir os seguintes.
-const TABELAS_ESPERADAS = ['contas', 'clientes', 'usuarios', 'admin_auditoria', 'capturas_rep'];
+const TABELAS_ESPERADAS = ['contas', 'clientes', 'usuarios', 'admin_auditoria', 'capturas_rep',
+  'integracoes', 'integracao_credenciais', 'integracao_tenants', 'integracao_auditoria'];
 
 // Diagnostico: conecta ao core, as tabelas existem e as colunas obrigatorias
 // existem?
@@ -218,6 +219,7 @@ export async function aplicarMigracoes() {
     await addColumnSeFaltar(conn, 'clientes', 'endereco', 'VARCHAR(200)');
     await addColumnSeFaltar(conn, 'clientes', 'responsavel_nome', 'VARCHAR(120)');
     await addColumnSeFaltar(conn, 'clientes', 'responsavel_cpf', 'VARCHAR(20)');
+    await addColumnSeFaltar(conn, 'clientes', 'origem_sistema', "VARCHAR(40) DEFAULT 'izcloud_web'");
     // Coletor do canal iDCloud. Precisa existir antes de qualquer REP tentar
     // falar com a gente: se a tabela faltar, a captura e' perdida em silencio e
     // a unica chance de ver o que o aparelho manda e' perdida junto.
@@ -543,6 +545,19 @@ export async function aplicarMigracoesTenant(schema) {
     ['idface_usuarios', 'foto_atualizada_em', 'DATETIME'],
     ['empregadores', 'ResponsavelCPF', 'VARCHAR(20)'],
     ['equipamentos', 'EmpresaEnviadaEm', 'DATETIME'],
+    // Origem do cadastro (web x integracao) e id externo do sistema de origem.
+    ['empregadores', 'origem_sistema', "VARCHAR(32) DEFAULT 'izcloud_web'"],
+    ['empregadores', 'id_integracao', 'INT'],
+    ['empregadores', 'external_id', 'VARCHAR(120)'],
+    ['pessoas', 'origem_sistema', "VARCHAR(32) DEFAULT 'izcloud_web'"],
+    ['pessoas', 'id_integracao', 'INT'],
+    ['pessoas', 'external_id', 'VARCHAR(120)'],
+    ['equipamentos', 'origem_sistema', "VARCHAR(32) DEFAULT 'izcloud_web'"],
+    ['equipamentos', 'id_integracao', 'INT'],
+    ['equipamentos', 'external_id', 'VARCHAR(120)'],
+    ['idface_dispositivos', 'origem_sistema', "VARCHAR(32) DEFAULT 'izcloud_web'"],
+    ['idface_dispositivos', 'id_integracao', 'INT'],
+    ['idface_dispositivos', 'external_id', 'VARCHAR(120)'],
   ];
   for (const [tabela, coluna, tipo] of colunas) {
     const [ex] = await pool.query(
@@ -872,7 +887,7 @@ export async function listarEmpresas(id_conta) {
 }
 
 // ---- Empresa (tenant) vinculada a uma conta ----
-export async function criarEmpresa({ id_conta, login, senha, nome_empresa, razao_social, tipo_documento = 'CNPJ', cnpj, cei, endereco, responsavel_nome, responsavel_cpf }) {
+export async function criarEmpresa({ id_conta, login, senha, nome_empresa, razao_social, tipo_documento = 'CNPJ', cnpj, cei, endereco, responsavel_nome, responsavel_cpf, origem_sistema = 'izcloud_web' }) {
   const core = getCorePool();
   if (!login) throw new Error('Login da empresa e obrigatorio (acesso via API)');
   const [ex] = await core.query('SELECT id_cliente FROM clientes WHERE login = ?', [login]);
@@ -880,10 +895,11 @@ export async function criarEmpresa({ id_conta, login, senha, nome_empresa, razao
   const tipo = tipo_documento === 'CPF' ? 'CPF' : 'CNPJ';
   const [r] = await core.query(
     `INSERT INTO clientes (id_conta, login, senha_hash, schema_name, razao_social, nome_empresa,
-       tipo_documento, cnpj, cei, endereco, responsavel_nome, responsavel_cpf, ativo, criado_em)
-     VALUES (?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, 1, NOW())`,
+       tipo_documento, cnpj, cei, endereco, responsavel_nome, responsavel_cpf, origem_sistema, ativo, criado_em)
+     VALUES (?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NOW())`,
     [id_conta, login, hashPassword(senha), razao_social || null, nome_empresa || null,
-      tipo, cnpj || null, cei || null, endereco || null, responsavel_nome || null, responsavel_cpf || null]
+      tipo, cnpj || null, cei || null, endereco || null, responsavel_nome || null, responsavel_cpf || null,
+      origem_sistema || 'izcloud_web']
   );
   const id = r.insertId;
   const schema = 'tenant_' + String(id).padStart(4, '0');
@@ -1136,7 +1152,7 @@ export async function listarTodasEmpresas() {
   const [rows] = await core.query(
     `SELECT e.id_cliente, e.id_conta, e.login AS login_api, e.schema_name, e.razao_social, e.nome_empresa,
             e.tipo_documento, e.cnpj, e.cei, e.endereco, e.responsavel_nome, e.responsavel_cpf,
-            e.ativo, e.criado_em,
+            e.origem_sistema, e.ativo, e.criado_em,
             c.login AS login_conta, c.nome AS nome_conta
        FROM clientes e LEFT JOIN contas c ON c.id_conta = e.id_conta
       ORDER BY e.id_cliente`
@@ -1154,6 +1170,7 @@ export async function listarTodasEmpresas() {
     endereco: r.endereco,
     responsavel_nome: r.responsavel_nome,
     responsavel_cpf: r.responsavel_cpf,
+    origem_sistema: r.origem_sistema || 'izcloud_web',
     ativo: !!r.ativo,
     criado_em: r.criado_em,
     login_conta: r.login_conta,
