@@ -555,6 +555,50 @@ export async function upsertIdface(pool, integracao, externalId, body = {}) {
   return { ...(rows[0] || disp), external_id: ext, criado: true };
 }
 
+// Vincula funcionarios do empregador a um REP iDClass (equip_pessoa).
+export async function definirFuncionariosDoRep(pool, integracao, externalRepId, body = {}) {
+  const ext = String(externalRepId || body.external_id || '').trim();
+  const [reps] = await pool.query(
+    'SELECT id_Equipamento FROM equipamentos WHERE id_integracao = ? AND external_id = ? LIMIT 1',
+    [integracao.id, ext]
+  );
+  if (!reps.length) { const e = new Error('REP nao encontrado: ' + ext); e.status = 404; throw e; }
+  const lista = body.funcionarios_external_ids || body.external_ids || body.funcionarios || [];
+  if (!Array.isArray(lista)) throw new Error('Envie funcionarios_external_ids como array');
+  const ids = [];
+  for (const item of lista) {
+    const extF = typeof item === 'string' ? item : item?.external_id;
+    if (!extF) continue;
+    const [p] = await pool.query(
+      `SELECT id_pessoa FROM pessoas
+        WHERE id_integracao = ? AND external_id = ? AND ExcluidoDefinitivo = 0 LIMIT 1`,
+      [integracao.id, String(extF)]
+    );
+    if (!p.length) throw new Error('Funcionario externo nao encontrado: ' + extF);
+    ids.push(Number(p[0].id_pessoa));
+  }
+  const idEquip = Number(reps[0].id_Equipamento);
+  await new IdCloudClient(pool).definirVinculos(idEquip, ids);
+  return { id_Equipamento: idEquip, external_id: ext, vinculados: ids.length };
+}
+
+export async function listarFuncionariosDoRep(pool, integracao, externalRepId) {
+  const ext = String(externalRepId || '').trim();
+  const [reps] = await pool.query(
+    'SELECT id_Equipamento FROM equipamentos WHERE id_integracao = ? AND external_id = ? LIMIT 1',
+    [integracao.id, ext]
+  );
+  if (!reps.length) { const e = new Error('REP nao encontrado: ' + ext); e.status = 404; throw e; }
+  const [rows] = await pool.query(
+    `SELECT p.id_pessoa, p.external_id, p.Nome, p.PIS, p.CPF, p.id_Empregador,
+            ep.UltimoEnvio
+       FROM equip_pessoa ep
+       JOIN pessoas p ON p.id_pessoa = ep.id_Pessoa
+      WHERE ep.id_Equipamento = ? ORDER BY p.Nome`, [Number(reps[0].id_Equipamento)]
+  );
+  return rows;
+}
+
 // ---------- Listagens / leitura ----------
 
 export async function listarEmpregadores(pool) {

@@ -181,6 +181,16 @@ PUT  .../reps/:externalId
 
 - O serial numerico vira `id_Equipamento` no contrato iDCloud.
 - `GET .../reps` devolve status, empregador, contagens e `external_id`.
+- Vinculo de funcionarios ao REP:
+
+```text
+GET .../reps/:externalId/funcionarios
+PUT .../reps/:externalId/funcionarios
+    { "funcionarios_external_ids": ["func-1", "func-2"] }
+```
+
+O `PUT` substitui o conjunto de funcionarios vinculados ao REP (`equip_pessoa`);
+os novos ficam pendentes para enviar ao REP na proxima conexao/sync.
 
 ### 5.4 iDFace (coletor REP-P)
 

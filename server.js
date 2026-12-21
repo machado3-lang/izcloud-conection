@@ -797,6 +797,23 @@ app.put('/api/integracoes/v1/empresas/:externalTenantId/reps/:externalId', async
   });
 });
 
+app.get('/api/integracoes/v1/empresas/:externalTenantId/reps/:externalId/funcionarios', async (req, res) => {
+  await comTenantIntegracao(req, res, async (t, pool) => {
+    res.json(await integracao.listarFuncionariosDoRep(pool, req.integracao, req.params.externalId));
+  });
+});
+
+app.put('/api/integracoes/v1/empresas/:externalTenantId/reps/:externalId/funcionarios', async (req, res) => {
+  await comTenantIntegracao(req, res, async (t, pool) => {
+    const r = await integracao.definirFuncionariosDoRep(pool, req.integracao, req.params.externalId, req.body || {});
+    await integracao.registrarAuditoria({
+      idIntegracao: req.integracao.id, schema: t.schema_name, acao: 'rep_funcionarios_definidos',
+      entidade: 'rep', idRegistro: req.params.externalId, detalhes: r, ip: req.ip,
+    });
+    res.json({ ok: true, ...r });
+  });
+});
+
 // iDFaces
 function comPushBaseIdface(req, schema, d) {
   const base = `${basePublica(req)}/api/idface/${schema}/${d.token}`;
