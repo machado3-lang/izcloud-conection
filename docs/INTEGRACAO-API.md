@@ -26,7 +26,17 @@ iZCloud (Railway)
 
 ## 2. Criar a integracao (admin iZCloud)
 
-No painel admin (JWT de uma conta `papel = admin`), via `POST /api/admin/integracoes`:
+Jeito mais facil (script interativo, usa login ADMIN da plataforma):
+
+```bash
+node criar_integracao.mjs https://SEU_HOST login_admin senha_admin
+```
+
+O script faz login, cria a integracao `multicom_ponto` (se ainda nao existir) e
+mostra `client_id`/`client_secret`. Se ja existir, pergunta se deseja gerar uma
+nova credencial (rotacionar).
+
+Ou via `POST /api/admin/integracoes` com o JWT de uma conta `papel = admin`:
 
 ```bash
 curl -X POST https://SEU_HOST/api/admin/integracoes \
